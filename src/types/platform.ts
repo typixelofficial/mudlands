@@ -83,6 +83,31 @@ export interface MonetizationConfig {
   googlePlayConfigured: boolean;
 }
 
+export interface EconomyConfig {
+  /** Base in-game fuel price per litre for standard Jeep (scaled softly by tank size for heavy trucks) */
+  fuelPricePerLiterInr: number;
+  /** Quick service base labour fee (₹150-₹350 range) */
+  quickServiceBaseInr: number;
+  /** Global repair parts/labour multiplier (0.4 .. 2.5) */
+  repairCostMultiplier: number;
+  /** Base roadside recovery / tow fee (₹300-₹600 range) */
+  recoveryBaseFeeInr: number;
+  /** Red-light traffic violation fine (INR) */
+  trafficFineInr: number;
+  /** Global mission payout multiplier (0.5 .. 2.5) */
+  missionRewardMultiplier: number;
+  /** Periodic wear & maintenance multiplier (0.4 .. 2.0) */
+  maintenanceCostMultiplier: number;
+  /** NH-66 toll tariffs per vehicle class */
+  tollTariffs: {
+    jeep_4x4: number;
+    pickup_truck: number;
+    tractor: number;
+    medium_truck: number; // flatbed_truck, recovery_truck
+    heavy_truck: number; // log_truck, cargo_truck, monster_truck
+  };
+}
+
 export interface SiteConfig {
   gameName: string;
   tagline: string;
@@ -92,6 +117,7 @@ export interface SiteConfig {
   creator: CreatorProfileConfig;
   announcements: AnnouncementItem[];
   monetization: MonetizationConfig;
+  economy?: EconomyConfig;
   updatedAt: number;
 }
 

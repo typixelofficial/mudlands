@@ -3,161 +3,34 @@ import {
   createPristineComponents,
   type RepairComponentKey,
   type SurfaceType,
+  type VehicleCategory,
   type VehicleComponentHealth,
   type VehicleWarnings,
 } from '../types/game';
+import {
+  buildBalancedRepairQuote,
+  getActiveEconomyConfig,
+  type BalancedRepairLineItem,
+  type BalancedRepairQuote,
+} from '../economy/economyConfig';
 
-export const FUEL_PRICE_PER_LITER_INR = 98;
+/** Live base diesel rate per litre (read via getActiveEconomyConfig().fuelPricePerLiterInr for dynamic admin overrides) */
+export const FUEL_PRICE_PER_LITER_INR = 7.5;
 
-export interface RepairLineItem {
-  key: RepairComponentKey;
-  label: string;
-  category: 'powertrain' | 'chassis' | 'suspension' | 'tyres';
-  healthPct: number;
-  statusText: string;
-  costInr: number;
-  needsRepair: boolean;
-}
+export type RepairLineItem = BalancedRepairLineItem;
 
 const _invQuat = new THREE.Quaternion();
 const _localDv = new THREE.Vector3();
 
 /**
- * Computes transparent itemized repair quotes (in INR) for Ghats 4x4 Repair Garage
- * directly from real component damage states.
+ * Computes transparent itemized repair quotes (in INR) directly from real component damage states,
+ * vehicle class, and live admin economy settings.
  */
-export function buildRepairQuote(components: VehicleComponentHealth): {
-  items: RepairLineItem[];
-  totalCostInr: number;
-} {
-  const wheelLabels = ['Front-Left (FL)', 'Front-Right (FR)', 'Rear-Left (RL)', 'Rear-Right (RR)'];
-  const items: RepairLineItem[] = [];
-
-  const pushSystem = (
-    key: RepairComponentKey,
-    label: string,
-    category: RepairLineItem['category'],
-    health: number,
-    maxCostInr: number,
-    warnText?: string
-  ) => {
-    const h = Math.round(THREE.MathUtils.clamp(health, 0, 100));
-    const missing = 100 - h;
-    const costInr = missing >= 2 ? Math.max(80, Math.round((missing / 100) * maxCostInr)) : 0;
-    items.push({
-      key,
-      label,
-      category,
-      healthPct: h,
-      statusText:
-        h >= 98
-          ? 'Optimal'
-          : warnText ?? (h < 35 ? 'Critical' : h < 70 ? 'Worn' : 'Minor Wear'),
-      costInr,
-      needsRepair: missing >= 2,
-    });
-  };
-
-  pushSystem(
-    'engine',
-    '2.8L Turbodiesel Engine',
-    'powertrain',
-    components.engine,
-    4800,
-    components.engine < 15 ? 'Engine Failure' : components.engine < 55 ? 'Power Loss' : undefined
-  );
-  pushSystem(
-    'radiator',
-    'Radiator & Cooling Core',
-    'powertrain',
-    components.radiator,
-    2400,
-    components.radiator < 55 ? 'Overheat Risk' : undefined
-  );
-  pushSystem(
-    'transmission',
-    '5-Spd Gearbox & Transfer Case',
-    'powertrain',
-    components.transmission,
-    3600,
-    components.transmission < 50 ? 'Rough Shifts' : undefined
-  );
-  pushSystem(
-    'fuelTank',
-    'Fuel Tank & Supply Lines',
-    'powertrain',
-    components.fuelTank,
-    1800,
-    components.fuelTank < 75 ? 'Active Fuel Leak' : undefined
-  );
-  pushSystem(
-    'brakes',
-    'Disc Brakes & Hydraulics',
-    'chassis',
-    components.brakes,
-    1950,
-    components.brakes < 55 ? 'Long Stopping' : undefined
-  );
-  pushSystem('body', 'Bodywork, Paint & Bullbar', 'chassis', components.body, 2200);
-  pushSystem(
-    'headlight_left',
-    'Left Headlight Assembly',
-    'chassis',
-    components.headlights.left,
-    650,
-    components.headlights.left < 30 ? 'Lamp Failed' : undefined
-  );
-  pushSystem(
-    'headlight_right',
-    'Right Headlight Assembly',
-    'chassis',
-    components.headlights.right,
-    650,
-    components.headlights.right < 30 ? 'Lamp Failed' : undefined
-  );
-
-  for (let i = 0; i < 4; i++) {
-    const key = `suspension_${i}` as RepairComponentKey;
-    pushSystem(
-      key,
-      `Suspension · ${wheelLabels[i]}`,
-      'suspension',
-      components.suspension[i],
-      1400,
-      components.suspension[i] < 50 ? 'Bent / Soft Strut' : undefined
-    );
-  }
-
-  for (let i = 0; i < 4; i++) {
-    const t = components.tyres[i];
-    const key = `tyre_${i}` as RepairComponentKey;
-    const effectiveHealth = t.punctured
-      ? Math.min(20, t.health)
-      : Math.min(t.health, 100 - t.wear);
-    const missing = 100 - effectiveHealth;
-    const needsRepair = t.punctured || missing >= 4;
-    const costInr = !needsRepair
-      ? 0
-      : t.punctured
-        ? Math.max(450, Math.round(450 + (missing / 100) * 900))
-        : Math.max(120, Math.round((missing / 100) * 1100));
-    items.push({
-      key,
-      label: `Mud-Terrain Tyre · ${wheelLabels[i]}`,
-      category: 'tyres',
-      healthPct: Math.round(effectiveHealth),
-      statusText: t.punctured
-        ? `PUNCTURED (${Math.round(t.pressurePsi)} PSI)`
-        : t.wear > 65
-          ? `Worn Tread (${Math.round(100 - t.wear)}%)`
-          : `OK · ${Math.round(t.pressurePsi)} PSI`,
-      costInr,
-      needsRepair,
-    });
-  }
-
-  const totalCostInr = items.reduce((sum, item) => sum + item.costInr, 0);
-  return { items, totalCostInr };
+export function buildRepairQuote(
+  components: VehicleComponentHealth,
+  vehicleCategory: VehicleCategory = 'jeep_4x4'
+): BalancedRepairQuote {
+  return buildBalancedRepairQuote(components, vehicleCategory, getActiveEconomyConfig());
 }
 
 /**

@@ -27,9 +27,12 @@ import {
   RIM_OPTIONS,
 } from '../shop/cosmeticCatalog';
 import {
-  buildRepairQuote,
-  FUEL_PRICE_PER_LITER_INR,
-} from '../physics/damageAndRollover';
+  buildBalancedRepairQuote,
+  calculateFuelPurchaseCost,
+  DEFAULT_ECONOMY_CONFIG,
+  sanitizeEconomyConfig,
+} from '../economy/economyConfig';
+import type { EconomyConfig } from '../types/platform';
 import {
   DEFAULT_PERSISTED_STATE,
   loadPlayerState,
@@ -202,13 +205,24 @@ function VehicleProfileSilhouette({
 
 export function OutOfGameGarage({ onNavigate }: OutOfGameGarageProps) {
   const [savedState, setSavedState] = useState<HydratedGarageState | null>(null);
+  const [economyCfg, setEconomyCfg] = useState<EconomyConfig>(DEFAULT_ECONOMY_CONFIG);
   const [tab, setTab] = useState<GarageTab>('vehicles');
   const [itemFilter, setItemFilter] = useState<ItemFilter>('all');
   const [notice, setNotice] = useState<{ text: string; tone: 'ok' | 'warn' } | null>(null);
 
-  // Hydrate persisted player state from IndexedDB when opening the out-of-game garage
+  // Hydrate persisted player state from IndexedDB & economy config from backend
   useEffect(() => {
     let mounted = true;
+    fetch('/api/economy')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (mounted && data?.economy) {
+          const clean = sanitizeEconomyConfig(data.economy);
+          setEconomyCfg(clean);
+          useGameStore.getState().setEconomyConfig(clean);
+        }
+      })
+      .catch(() => {});
     loadPlayerState().then((loaded) => {
       if (!mounted) return;
       const normalized: HydratedGarageState = {
@@ -359,13 +373,20 @@ export function OutOfGameGarage({ onNavigate }: OutOfGameGarageProps) {
   const remainingVehiclesCount = VEHICLE_CATALOG.filter((v) => !ownedVehicles.has(v.id)).length;
   const remainingCosmeticsCount = allCosmeticItems.filter((it) => !ownedCosmetics.has(it.id)).length;
 
-  const repairQuote = buildRepairQuote(savedState.vehicleCondition.components);
+  const repairQuote = buildBalancedRepairQuote(
+    savedState.vehicleCondition.components,
+    activeCfg.category,
+    economyCfg
+  );
   const missingFuelL = Math.max(
     0,
     activeCfg.fuelCapacityLiters - savedState.vehicleCondition.fuelLiters
   );
-  const fuelTopUpCost = Math.ceil(missingFuelL * FUEL_PRICE_PER_LITER_INR);
-  const fullServiceCost = repairQuote.totalCostInr + (missingFuelL >= 1 ? fuelTopUpCost : 0);
+  const fuelTopUpCost =
+    missingFuelL >= 1
+      ? calculateFuelPurchaseCost(missingFuelL, activeCfg.fuelCapacityLiters, economyCfg)
+      : 0;
+  const fullServiceCost = repairQuote.totalCostInr + fuelTopUpCost;
 
   const handleSelectOrBuyVehicle = (v: VehicleConfig) => {
     const owned = ownedVehicles.has(v.id);
@@ -944,6 +965,31 @@ export function OutOfGameGarage({ onNavigate }: OutOfGameGarageProps) {
               </button>
             </div>
 
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs font-mono tabular-nums">
+              <div className="p-3 rounded-lg bg-[#0c0f14] border border-white/8">
+                <p className="text-[10px] text-zinc-400 uppercase">Repair Cost</p>
+                <p className="text-sm font-bold text-white mt-0.5">{formatInr(repairQuote.totalCostInr)}</p>
+              </div>
+              <div className="p-3 rounded-lg bg-[#0c0f14] border border-white/8">
+                <p className="text-[10px] text-zinc-400 uppercase">Fuel Cost</p>
+                <p className="text-sm font-bold text-white mt-0.5">{formatInr(fuelTopUpCost)}</p>
+              </div>
+              <div className="p-3 rounded-lg bg-orange-500/10 border border-orange-400/35">
+                <p className="text-[10px] text-orange-300 uppercase">Total Cost</p>
+                <p className="text-sm font-bold text-orange-300 mt-0.5">{formatInr(fullServiceCost)}</p>
+              </div>
+              <div className="p-3 rounded-lg bg-[#0c0f14] border border-white/8">
+                <p className="text-[10px] text-zinc-400 uppercase">Current Bal</p>
+                <p className="text-sm font-bold text-zinc-200 mt-0.5">{formatInr(savedState.moneyInr)}</p>
+              </div>
+              <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-400/35 col-span-2 sm:col-span-1">
+                <p className="text-[10px] text-emerald-300 uppercase">Final Bal</p>
+                <p className="text-sm font-bold text-emerald-400 mt-0.5">
+                  {formatInr(Math.max(0, savedState.moneyInr - fullServiceCost))}
+                </p>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="p-4 rounded-lg bg-[#0c0f14] border border-white/8 space-y-2">
                 <div className="flex items-center justify-between text-xs">
@@ -973,7 +1019,7 @@ export function OutOfGameGarage({ onNavigate }: OutOfGameGarageProps) {
 
               <div className="p-4 rounded-lg bg-[#0c0f14] border border-white/8 space-y-2">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-zinc-400">Saved Mechanical Inspection</span>
+                  <span className="text-zinc-400">Saved Mechanical Inspection · {repairQuote.severityLabel}</span>
                   <span className="font-mono font-bold text-white tabular-nums">
                     {formatInr(repairQuote.totalCostInr)}
                   </span>

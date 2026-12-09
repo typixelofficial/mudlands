@@ -19,7 +19,11 @@ import {
   PHASE14_MISSIONS,
   getNextLevelXpThreshold,
 } from '../world/missions';
-import { VEHICLE_CATALOG } from '../physics/vehicleConfig';
+import { VEHICLE_CATALOG, getVehicleConfigById } from '../physics/vehicleConfig';
+import {
+  calculateMissionProfitProjection,
+  getTollTariffForCategory,
+} from '../economy/economyConfig';
 
 type ModalTab = 'missions' | 'garage' | 'career';
 
@@ -28,6 +32,7 @@ export function MissionsAndCareerModal() {
   const closePanels = useGameStore((s) => s.closePanels);
   const moneyInr = useGameStore((s) => s.moneyInr);
   const activeVehicleId = useGameStore((s) => s.activeVehicleId);
+  const economyConfig = useGameStore((s) => s.economyConfig);
   const career = useGameStore((s) => s.career);
   const recentEarningsSummary = useGameStore((s) => s.recentEarningsSummary);
   const dismissEarningsSummary = useGameStore((s) => s.dismissEarningsSummary);
@@ -35,6 +40,7 @@ export function MissionsAndCareerModal() {
   const abandonActiveMission = useGameStore((s) => s.abandonActiveMission);
   const selectVehicle = useGameStore((s) => s.selectVehicle);
   const purchaseVehicle = useGameStore((s) => s.purchaseVehicle);
+  const activeVehicleCfg = getVehicleConfigById(activeVehicleId);
 
   const [tab, setTab] = useState<ModalTab>('missions');
   const [notice, setNotice] = useState<string | null>(null);
@@ -169,6 +175,7 @@ export function MissionsAndCareerModal() {
                     const isCompleted = career.completedMissionIds.includes(m.id);
                     const locked = career.level < m.requiredLevel;
                     const mins = Math.round(m.timeLimitSec / 60);
+                    const profit = calculateMissionProfitProjection(m, activeVehicleCfg, economyConfig);
 
                     return (
                       <div
@@ -221,7 +228,7 @@ export function MissionsAndCareerModal() {
                             </div>
                             <div className="text-right shrink-0">
                               <p className="font-display text-base font-bold text-emerald-400 tabular-nums">
-                                ₹{m.baseRewardInr.toLocaleString('en-IN')}
+                                ₹{profit.grossBaseRewardInr.toLocaleString('en-IN')}
                               </p>
                               <p className="text-[10px] font-mono text-zinc-400">
                                 +{m.xpReward} XP
@@ -252,6 +259,14 @@ export function MissionsAndCareerModal() {
                               <span>Mud Corridor: {m.muddySectionName}</span>
                               <span>
                                 {report ? `${report.mudLengthM}m verified mud` : 'Mud Verified'}
+                              </span>
+                            </div>
+                            <div className="col-span-2 flex flex-wrap items-center justify-between gap-1 text-[10px] font-mono pt-1 border-t border-white/8 text-zinc-300">
+                              <span>
+                                Est. Costs: Toll ₹{profit.tollExpensesInr} · Fuel ₹{profit.estimatedFuelCostInr} · Wear ₹{profit.estimatedWearRepairInr}
+                              </span>
+                              <span className="text-emerald-400 font-bold">
+                                Est. Net +₹{profit.expectedNetProfitInr.toLocaleString('en-IN')} ({profit.profitMarginPct}%)
                               </span>
                             </div>
                           </div>
@@ -332,7 +347,7 @@ export function MissionsAndCareerModal() {
                             <div>Mass: {v.massKg} kg</div>
                             <div>Torque: {v.peakTorqueNm} Nm</div>
                             <div>Cargo: {v.cargoCapacityKg} kg</div>
-                            <div>NH Toll: ₹{v.tollFeeInr}</div>
+                            <div>NH Toll: ₹{getTollTariffForCategory(v.category, economyConfig)}</div>
                             <div>Tank: {v.fuelCapacityLiters} L</div>
                             <div>Trailer: {v.supportsTrailer ? 'Yes' : 'No'}</div>
                           </div>
@@ -537,6 +552,12 @@ export function MissionsAndCareerModal() {
                   <span>Highway Toll Expenses</span>
                   <span className="text-amber-300">
                     -₹{recentEarningsSummary.tollExpensesInr.toLocaleString('en-IN')}
+                  </span>
+                </div>
+                <div className="flex justify-between text-zinc-400">
+                  <span>Diesel Fuel Expenses</span>
+                  <span className="text-amber-300">
+                    -₹{(recentEarningsSummary.fuelExpensesInr ?? 0).toLocaleString('en-IN')}
                   </span>
                 </div>
                 <div className="flex justify-between text-zinc-400">

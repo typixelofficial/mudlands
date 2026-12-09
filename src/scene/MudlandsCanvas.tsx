@@ -9,6 +9,7 @@ import { VillageValleyWorld } from './VillageValleyWorld';
 import { KeralaRoadInfrastructure } from './KeralaRoadInfrastructure';
 import { TollPlazaWorld } from './TollPlazaWorld';
 import { BillboardAdSystem } from './BillboardAdSystem';
+import { KeralaLivingWorldNpcs } from './KeralaLivingWorldNpcs';
 import { GameSimulationLoop } from './GameSimulationLoop';
 
 /**
@@ -88,6 +89,7 @@ export function MudlandsCanvas() {
         <KeralaRoadInfrastructure />
         <TollPlazaWorld />
         <BillboardAdSystem vehiclePosRef={vehiclePosRef} />
+        <KeralaLivingWorldNpcs propsLayout={propsLayout} vehiclePosRef={vehiclePosRef} />
         <GameSimulationLoop propsLayout={propsLayout} vehiclePosRef={vehiclePosRef} />
       </Canvas>
     </div>

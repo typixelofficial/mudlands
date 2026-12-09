@@ -3,6 +3,10 @@ import {
   createDefaultCareerState,
   createPristineComponents,
   type CameraMode,
+  type DetectedTollQrBoard,
+  type DriverHandActionType,
+  type DriverPhoneMode,
+  type DriverPhoneState,
   type DrivetrainMode,
   type GraphicsQuality,
   type IndicatorMode,
@@ -31,11 +35,18 @@ import {
   DEFAULT_VEHICLE_CUSTOMIZATION,
   type AnalyticsConsentStatus,
   type DisplaySettings,
+  type EconomyConfig,
   type HornStyleId,
   type InputDeviceProfile,
   type MobileControlSettings,
   type VehicleCustomization,
 } from '../types/platform';
+import {
+  DEFAULT_ECONOMY_CONFIG,
+  getActiveEconomyConfig,
+  getTollTariffForCategory,
+  setActiveEconomyConfig,
+} from '../economy/economyConfig';
 
 interface DiscoveryToast {
   id: string;
@@ -161,6 +172,20 @@ interface GameState {
   recentEarningsSummary: MissionEarningsBreakdown | null;
   recentMissionNotice: { title: string; detail: string; tone: 'info' | 'success' | 'warn'; ts: number } | null;
 
+  // Phase 15: Central Economy, Physical 3D Phone, Animated Windows, QR Toll Scan & Driver IK Actions
+  economyConfig: EconomyConfig;
+  leftWindowTarget: 0 | 1;
+  rightWindowTarget: 0 | 1;
+  leftWindowOpen: number; // 0 (closed) .. 1 (fully open)
+  rightWindowOpen: number; // 0 (closed) .. 1 (fully open)
+  phoneState: DriverPhoneState;
+  phoneMode: DriverPhoneMode;
+  phoneScanProgress: number; // 0..100
+  detectedQrBoard: DetectedTollQrBoard | null;
+  paidTollPassReceipts: Record<string, string>; // plazaId -> receiptNo while pass active
+  driverHandAction: { type: DriverHandActionType; ts: number };
+  safeDrivePhoneBlocked: boolean;
+
   // Live telemetry updated at ~20Hz from simulation loop
   telemetry: VehicleTelemetry;
 
@@ -269,6 +294,33 @@ interface GameState {
   };
   setNearAtmZone: (near: boolean) => void;
   withdrawAtmDriverAdvance: () => { ok: boolean; amountInr?: number; reason?: string };
+  // Phase 15 Actions
+  setEconomyConfig: (config: Partial<EconomyConfig>) => void;
+  toggleLeftWindow: () => void;
+  toggleRightWindow: () => void;
+  setRightWindowTarget: (target: 0 | 1) => void;
+  setWindowPositions: (leftOpen: number, rightOpen: number) => void;
+  openDriverPhone: (mode?: DriverPhoneMode) => void;
+  closeDriverPhone: () => void;
+  setPhoneState: (state: DriverPhoneState) => void;
+  setPhoneMode: (mode: DriverPhoneMode) => void;
+  setQrScanState: (detected: DetectedTollQrBoard | null, progress: number, safeBlocked?: boolean) => void;
+  triggerDriverHandAction: (type: DriverHandActionType) => void;
+  confirmQrTollPayment: (
+    qrCode: string,
+    plazaId: string
+  ) => {
+    ok: boolean;
+    reason?:
+      | 'no_qr_detected'
+      | 'qr_mismatch'
+      | 'not_stopped'
+      | 'window_closed'
+      | 'already_paid'
+      | 'insufficient_balance';
+    receipt?: TollTransactionRecord;
+    requiredInr?: number;
+  };
   hydrateFromStorage: (data: {
     vehicleId?: string;
     odometerKm: number;
@@ -329,6 +381,10 @@ const INITIAL_TELEMETRY: VehicleTelemetry = {
   fuelLiters: 68,
   fuelCapacityLiters: 68,
   fuelLeakRateLps: 0,
+  fuelBurnLph: 0,
+  kmPerLiter: 11.4,
+  lPer100Km: 8.8,
+  estimatedRangeKm: 775,
   engineTempC: 76,
   coolantTempC: 72,
   oilTempC: 74,
@@ -525,6 +581,19 @@ export const useGameStore = create<GameState>((set, get) => ({
   recentEarningsSummary: null,
   recentMissionNotice: null,
 
+  economyConfig: { ...DEFAULT_ECONOMY_CONFIG },
+  leftWindowTarget: 0,
+  rightWindowTarget: 0,
+  leftWindowOpen: 0,
+  rightWindowOpen: 0,
+  phoneState: 'stowed',
+  phoneMode: 'home',
+  phoneScanProgress: 0,
+  detectedQrBoard: null,
+  paidTollPassReceipts: {},
+  driverHandAction: { type: 'none', ts: 0 },
+  safeDrivePhoneBlocked: false,
+
   telemetry: INITIAL_TELEMETRY,
 
   setPhysicsReady: (ready) => set({ isPhysicsReady: ready }),
@@ -645,11 +714,22 @@ export const useGameStore = create<GameState>((set, get) => ({
       wiperMode: (((s.wiperMode + 1) % 4) as WiperMode),
     })),
   toggleIndicator: (side) =>
-    set((s) => ({ indicators: s.indicators === side ? 'off' : side })),
-  setIndicators: (indicators) => set({ indicators }),
+    set((s) => ({
+      indicators: s.indicators === side ? 'off' : side,
+      driverHandAction: { type: 'indicator', ts: Date.now() },
+    })),
+  setIndicators: (indicators) =>
+    set({
+      indicators,
+      driverHandAction: { type: 'indicator', ts: Date.now() },
+    }),
   toggleInteriorLight: () => set((s) => ({ interiorLightOn: !s.interiorLightOn })),
   toggleDefog: () => set((s) => ({ defogOn: !s.defogOn })),
-  toggleSeatBelt: () => set((s) => ({ seatBeltOn: !s.seatBeltOn })),
+  toggleSeatBelt: () =>
+    set((s) => ({
+      seatBeltOn: !s.seatBeltOn,
+      driverHandAction: { type: 'seatbelt', ts: Date.now() },
+    })),
   setTyrePressureTargetPsi: (psi) =>
     set({ tyrePressureTargetPsi: Math.max(12, Math.min(38, Math.round(psi))) }),
   setWinchMount: (winchMount) => set({ winchMount }),
@@ -685,9 +765,46 @@ export const useGameStore = create<GameState>((set, get) => ({
     })),
   setHudCollapsed: (collapsed) => set({ hudCollapsed: collapsed }),
   togglePanel: (panel) =>
-    set((s) => ({ activePanel: s.activePanel === panel ? 'none' : panel })),
-  openPanel: (activePanel) => set({ activePanel }),
-  closePanels: () => set({ activePanel: 'none', musicPanelOpen: false }),
+    set((s) => {
+      const opening = s.activePanel !== panel;
+      if (panel === 'phone') {
+        if (opening) {
+          return {
+            activePanel: 'phone',
+            phoneState: s.phoneState === 'active' ? 'active' : 'drawing',
+            phoneMode: s.nearbyToll && !s.tollBarriersOpen[s.nearbyToll.plazaId] ? 'qr_scanner' : 'home',
+          };
+        }
+        return {
+          activePanel: 'none',
+          phoneState: s.phoneState === 'stowed' ? 'stowed' : 'stowing',
+          phoneScanProgress: 0,
+        };
+      }
+      return {
+        activePanel: opening ? panel : 'none',
+        phoneState: s.activePanel === 'phone' ? 'stowing' : s.phoneState,
+      };
+    }),
+  openPanel: (activePanel) =>
+    set((s) => ({
+      activePanel,
+      phoneState:
+        activePanel === 'phone'
+          ? s.phoneState === 'active'
+            ? 'active'
+            : 'drawing'
+          : s.activePanel === 'phone'
+            ? 'stowing'
+            : s.phoneState,
+    })),
+  closePanels: () =>
+    set((s) => ({
+      activePanel: 'none',
+      musicPanelOpen: false,
+      phoneState: s.phoneState === 'stowed' ? 'stowed' : 'stowing',
+      phoneScanProgress: 0,
+    })),
   setTouchControlsOverride: (mode) => set({ touchControlsOverride: mode }),
   setServiceZoneHint: (serviceZoneHint) => set({ serviceZoneHint }),
   triggerRecovery: () => set((s) => ({ recoverySignal: s.recoverySignal + 1, engineIgnitionOn: true })),
@@ -706,11 +823,33 @@ export const useGameStore = create<GameState>((set, get) => ({
   purchaseFuel: (liters, totalCostInr) => {
     const cost = Math.max(0, Math.round(totalCostInr));
     if (liters <= 0.05 || get().moneyInr < cost) return false;
-    set((s) => ({
-      moneyInr: Math.max(0, s.moneyInr - cost),
-      serviceCommand: { id: ++cmdSeq, type: 'refuel_liters', liters },
-      engineIgnitionOn: true,
-    }));
+    set((s) => {
+      const nextBalance = Math.max(0, s.moneyInr - cost);
+      const now = Date.now();
+      const ledgerEntry: WalletLedgerEntry = {
+        id: `led-${now}-${++cmdSeq}`,
+        kind: 'service',
+        label: `Diesel Refuel (${liters.toFixed(1)} L)`,
+        amountInr: -cost,
+        balanceAfterInr: nextBalance,
+        timestamp: now,
+      };
+      return {
+        moneyInr: nextBalance,
+        serviceCommand: { id: ++cmdSeq, type: 'refuel_liters', liters },
+        engineIgnitionOn: true,
+        career: {
+          ...s.career,
+          activeMission: s.career.activeMission
+            ? {
+                ...s.career.activeMission,
+                fuelSpentInr: (s.career.activeMission.fuelSpentInr ?? 0) + cost,
+              }
+            : null,
+          walletLedger: cost > 0 ? [ledgerEntry, ...s.career.walletLedger].slice(0, 100) : s.career.walletLedger,
+        },
+      };
+    });
     return true;
   },
   purchaseRepair: (component, totalCostInr) => {
@@ -983,16 +1122,19 @@ export const useGameStore = create<GameState>((set, get) => ({
     const mission = getMissionById(active.missionId);
     if (!mission) return null;
 
+    const eco = getActiveEconomyConfig();
+    const scaledBaseReward = Math.round(mission.baseRewardInr * eco.missionRewardMultiplier);
     const remainingRatio = Math.max(0, (mission.timeLimitSec - active.elapsedSec) / mission.timeLimitSec);
-    const timeBonusInr = Math.round(mission.baseRewardInr * 0.25 * remainingRatio);
+    const timeBonusInr = Math.round(scaledBaseReward * 0.25 * remainingRatio);
     const condFactor = Math.max(0, active.cargoConditionPct) / 100;
-    const cargoConditionBonusInr = Math.round(mission.baseRewardInr * 0.2 * condFactor);
+    const cargoConditionBonusInr = Math.round(scaledBaseReward * 0.2 * condFactor);
     const cargoPenalty = active.cargoConditionPct < 60 ? Math.round((60 - active.cargoConditionPct) * 28) : 0;
 
-    // Payout added to wallet now (fines, tolls & repairs were already paid live; shown transparently in breakdown)
-    const grossPayoutInr = Math.max(500, mission.baseRewardInr + timeBonusInr + cargoConditionBonusInr - cargoPenalty);
+    // Payout added to wallet now (fines, tolls, fuel & repairs were already paid live; shown transparently in breakdown)
+    const grossPayoutInr = Math.max(500, scaledBaseReward + timeBonusInr + cargoConditionBonusInr - cargoPenalty);
+    const fuelSpentInr = active.fuelSpentInr ?? 0;
     const finalNetEarningsInr =
-      grossPayoutInr - active.finesIncurredInr - active.tollsPaidInr - active.repairsSpentInr;
+      grossPayoutInr - active.finesIncurredInr - active.tollsPaidInr - fuelSpentInr - active.repairsSpentInr;
 
     const xpEarned = Math.round(mission.xpReward * (0.65 + 0.35 * condFactor));
     const repEarned = Math.max(1, Math.round(mission.reputationReward * condFactor) - (active.finesIncurredInr > 0 ? 3 : 0));
@@ -1000,11 +1142,12 @@ export const useGameStore = create<GameState>((set, get) => ({
     const breakdown: MissionEarningsBreakdown = {
       missionId: mission.id,
       missionTitle: mission.title,
-      baseRewardInr: mission.baseRewardInr,
+      baseRewardInr: scaledBaseReward,
       timeBonusInr,
       cargoConditionBonusInr: cargoConditionBonusInr - cargoPenalty,
       trafficFinesInr: active.finesIncurredInr,
       tollExpensesInr: active.tollsPaidInr,
+      fuelExpensesInr: fuelSpentInr,
       repairExpensesInr: active.repairsSpentInr,
       finalNetEarningsInr,
       xpEarned,
@@ -1110,11 +1253,16 @@ export const useGameStore = create<GameState>((set, get) => ({
   setTollBarrierOpen: (plazaId, open) =>
     set((s) => {
       if (Boolean(s.tollBarriersOpen[plazaId]) === open) return s;
+      const nextPaid = { ...s.paidTollPassReceipts };
+      if (!open) {
+        delete nextPaid[plazaId];
+      }
       return {
         tollBarriersOpen: {
           ...s.tollBarriersOpen,
           [plazaId]: open,
         },
+        paidTollPassReceipts: nextPaid,
       };
     }),
 
@@ -1213,6 +1361,187 @@ export const useGameStore = create<GameState>((set, get) => ({
       },
     });
     return { ok: true, amountInr };
+  },
+
+  // === PHASE 15 ACTIONS ===
+
+  setEconomyConfig: (patch) => {
+    const updated = setActiveEconomyConfig(patch);
+    set({ economyConfig: updated });
+  },
+
+  toggleLeftWindow: () =>
+    set((s) => ({
+      leftWindowTarget: s.leftWindowTarget > 0.5 ? 0 : 1,
+      driverHandAction: { type: 'window', ts: Date.now() },
+    })),
+
+  toggleRightWindow: () =>
+    set((s) => ({
+      rightWindowTarget: s.rightWindowTarget > 0.5 ? 0 : 1,
+      driverHandAction: { type: 'window', ts: Date.now() },
+    })),
+
+  setRightWindowTarget: (target) =>
+    set((s) =>
+      s.rightWindowTarget === target
+        ? s
+        : {
+            rightWindowTarget: target,
+            driverHandAction: { type: 'window', ts: Date.now() },
+          }
+    ),
+
+  setWindowPositions: (leftOpen, rightOpen) =>
+    set((s) => {
+      if (
+        Math.abs(s.leftWindowOpen - leftOpen) < 0.002 &&
+        Math.abs(s.rightWindowOpen - rightOpen) < 0.002
+      ) {
+        return s;
+      }
+      return { leftWindowOpen: leftOpen, rightWindowOpen: rightOpen };
+    }),
+
+  openDriverPhone: (mode) =>
+    set((s) => {
+      const nextMode: DriverPhoneMode =
+        mode ?? (s.nearbyToll && !s.tollBarriersOpen[s.nearbyToll.plazaId] ? 'qr_scanner' : 'home');
+      // Auto-open driver right window when launching QR scanner at a toll plaza
+      const autoOpenWindow =
+        nextMode === 'qr_scanner' && Boolean(s.nearbyToll || s.detectedQrBoard) ? 1 : s.rightWindowTarget;
+      return {
+        activePanel: 'phone',
+        phoneState: s.phoneState === 'active' ? 'active' : 'drawing',
+        phoneMode: nextMode,
+        rightWindowTarget: autoOpenWindow as 0 | 1,
+      };
+    }),
+
+  closeDriverPhone: () =>
+    set((s) => ({
+      activePanel: s.activePanel === 'phone' ? 'none' : s.activePanel,
+      phoneState: s.phoneState === 'stowed' ? 'stowed' : 'stowing',
+      phoneScanProgress: 0,
+    })),
+
+  setPhoneState: (phoneState) =>
+    set((s) => (s.phoneState === phoneState ? s : { phoneState })),
+
+  setPhoneMode: (phoneMode) =>
+    set((s) => ({
+      phoneMode,
+      phoneScanProgress: phoneMode === 'qr_scanner' ? s.phoneScanProgress : 0,
+      rightWindowTarget:
+        phoneMode === 'qr_scanner' && (s.nearbyToll || s.detectedQrBoard)
+          ? 1
+          : s.rightWindowTarget,
+    })),
+
+  setQrScanState: (detectedQrBoard, phoneScanProgress, safeDrivePhoneBlocked = false) =>
+    set({
+      detectedQrBoard,
+      phoneScanProgress,
+      safeDrivePhoneBlocked,
+    }),
+
+  triggerDriverHandAction: (type) =>
+    set({
+      driverHandAction: { type, ts: Date.now() },
+    }),
+
+  confirmQrTollPayment: (qrCode, plazaId) => {
+    const s = get();
+    const detected = s.detectedQrBoard;
+    if (!detected) {
+      return { ok: false, reason: 'no_qr_detected' };
+    }
+    if (detected.plazaId !== plazaId || detected.qrCode !== qrCode) {
+      return { ok: false, reason: 'qr_mismatch' };
+    }
+    if (!detected.vehicleStopped || s.telemetry.speedKmh > 8.5) {
+      return { ok: false, reason: 'not_stopped' };
+    }
+    const cfg = getVehicleConfigById(s.activeVehicleId);
+    const isOpenCab = cfg.category === 'tractor';
+    if (!isOpenCab && s.rightWindowOpen < 0.55) {
+      return { ok: false, reason: 'window_closed' };
+    }
+    // Duplicate deduction prevention: block if barrier already open or pass already settled
+    if (s.tollBarriersOpen[plazaId] || s.paidTollPassReceipts[plazaId]) {
+      return { ok: false, reason: 'already_paid' };
+    }
+
+    const feeInr = getTollTariffForCategory(cfg.category);
+    if (s.moneyInr < feeInr) {
+      return { ok: false, reason: 'insufficient_balance', requiredInr: feeInr };
+    }
+
+    const now = Date.now();
+    const nextBalance = s.moneyInr - feeInr;
+    const receiptNo = `MUD-QR-${String(now).slice(-6)}-${Math.floor(100 + Math.random() * 899)}`;
+    const receipt: TollTransactionRecord = {
+      id: `toll-${now}-${++cmdSeq}`,
+      receiptNo,
+      plazaId: detected.plazaId,
+      plazaName: detected.plazaName,
+      vehicleId: cfg.id,
+      vehicleCategory: cfg.category,
+      amountInr: feeInr,
+      balanceAfterInr: nextBalance,
+      timestamp: now,
+    };
+    const ledgerEntry: WalletLedgerEntry = {
+      id: `led-${now}-${++cmdSeq}`,
+      kind: 'toll',
+      label: `QR Toll · ${detected.plazaName} (${receiptNo})`,
+      amountInr: -feeInr,
+      balanceAfterInr: nextBalance,
+      receiptNo,
+      timestamp: now,
+    };
+
+    set({
+      moneyInr: nextBalance,
+      lastTollReceipt: receipt,
+      phoneMode: 'receipt',
+      phoneScanProgress: 100,
+      tollBarriersOpen: {
+        ...s.tollBarriersOpen,
+        [plazaId]: true,
+      },
+      paidTollPassReceipts: {
+        ...s.paidTollPassReceipts,
+        [plazaId]: receiptNo,
+      },
+      nearbyToll: s.nearbyToll
+        ? { ...s.nearbyToll, barrierOpen: true }
+        : null,
+      detectedQrBoard: {
+        ...detected,
+        alreadyPaid: true,
+        barrierOpen: true,
+      },
+      career: {
+        ...s.career,
+        activeMission: s.career.activeMission
+          ? {
+              ...s.career.activeMission,
+              tollsPaidCount: s.career.activeMission.tollsPaidCount + 1,
+              tollsPaidInr: s.career.activeMission.tollsPaidInr + feeInr,
+            }
+          : null,
+        tollTransactions: [receipt, ...s.career.tollTransactions].slice(0, 60),
+        walletLedger: [ledgerEntry, ...s.career.walletLedger].slice(0, 100),
+      },
+      recentMissionNotice: {
+        title: `QR Toll Paid · ₹${feeInr} (${receiptNo})`,
+        detail: `${detected.plazaName} barrier raised. Safe onward drive!`,
+        tone: 'success',
+        ts: now,
+      },
+    });
+    return { ok: true, receipt };
   },
 
   hydrateFromStorage: (data) =>

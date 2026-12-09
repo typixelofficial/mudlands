@@ -85,6 +85,31 @@ export type CargoTypeId =
 
 export type SignalLightColor = 'red' | 'yellow' | 'green';
 
+export type DriverPhoneState = 'stowed' | 'drawing' | 'active' | 'stowing';
+
+export type DriverPhoneMode = 'home' | 'qr_scanner' | 'receipt' | 'history';
+
+export type DriverHandActionType = 'none' | 'handbrake' | 'indicator' | 'window' | 'seatbelt';
+
+export interface DetectedTollQrBoard {
+  plazaId: string;
+  plazaName: string;
+  highwayLabel: string;
+  qrCode: string;
+  boardSide: 'west_approach' | 'east_approach';
+  laneIndex: number;
+  distanceM: number;
+  alignmentScore: number; // 0..1
+  feeInr: number;
+  vehicleCategory: VehicleCategory;
+  vehicleCategoryLabel: string;
+  windowOpenEnough: boolean;
+  vehicleStopped: boolean;
+  alreadyPaid: boolean;
+  barrierOpen: boolean;
+  boardWorldPos: [number, number, number];
+}
+
 export interface RegionDescriptor {
   id: RegionId;
   name: string;
@@ -221,6 +246,10 @@ export interface VehicleTelemetry {
   fuelLiters: number;
   fuelCapacityLiters: number;
   fuelLeakRateLps: number;
+  fuelBurnLph: number; // live litres per hour
+  kmPerLiter: number; // estimated real-time distance per litre (km/L)
+  lPer100Km: number; // estimated consumption (L/100km)
+  estimatedRangeKm: number; // remaining drivable range on current tank (km)
   engineTempC: number; // engine block temp (°C)
   coolantTempC: number; // radiator coolant loop temp (°C)
   oilTempC: number; // engine oil sump temp (°C)
@@ -284,6 +313,7 @@ export interface MissionEarningsBreakdown {
   cargoConditionBonusInr: number;
   trafficFinesInr: number;
   tollExpensesInr: number;
+  fuelExpensesInr?: number;
   repairExpensesInr: number;
   finalNetEarningsInr: number;
   xpEarned: number;
@@ -305,6 +335,7 @@ export interface ActiveMissionRuntime {
   tollsPaidCount: number;
   tollsPaidInr: number;
   finesIncurredInr: number;
+  fuelSpentInr?: number;
   repairsSpentInr: number;
 }
 

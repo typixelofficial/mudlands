@@ -1,6 +1,8 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
+import { useFrame } from '@react-three/fiber';
 import { WindshieldSystem, type WindshieldHandle } from './WindshieldSystem';
+import { useGameStore } from '../../store/useGameStore';
 
 interface JeepBodyModulesProps {
   leftHeadlightMat: THREE.MeshStandardMaterial;
@@ -67,6 +69,18 @@ export function JeepBodyModules({
   showRoofCargo,
   showBullbarTrim,
 }: JeepBodyModulesProps) {
+  const leftDoorGlassRef = useRef<THREE.Group>(null);
+  const rightDoorGlassRef = useRef<THREE.Group>(null);
+
+  useFrame(() => {
+    const { leftWindowOpen, rightWindowOpen } = useGameStore.getState();
+    if (leftDoorGlassRef.current) {
+      leftDoorGlassRef.current.position.y = 0.98 - leftWindowOpen * 0.44;
+    }
+    if (rightDoorGlassRef.current) {
+      rightDoorGlassRef.current.position.y = 0.98 - rightWindowOpen * 0.44;
+    }
+  });
   // Sculpted extruded geometries for authentic beveled automotive body panels
   const { bonnetGeo, fenderFlareGeo, exhaustTubeGeo, roofCapGeo } = useMemo(() => {
     // 1. Contoured tapered off-road bonnet with bevels
@@ -461,10 +475,19 @@ export function JeepBodyModules({
       <group name="Side-And-Rear-Windows">
         {[-0.75, 0.75].map((wx, idx) => (
           <group key={`side-win-${idx}`}>
-            {/* Front door side glass (clean low-opacity automotive tint so side mirrors are crystal clear) */}
-            <mesh position={[wx, 0.98, 0.05]} material={mats.sideGlass} renderOrder={3}>
-              <boxGeometry args={[0.018, 0.48, 0.82]} />
-            </mesh>
+            {/* Animated Front Door Side Glass (slides down cleanly into door panel!) */}
+            <group
+              ref={idx === 0 ? leftDoorGlassRef : rightDoorGlassRef}
+              position={[wx, 0.98, 0.05]}
+            >
+              <mesh material={mats.sideGlass} renderOrder={3}>
+                <boxGeometry args={[0.018, 0.48, 0.82]} />
+              </mesh>
+              {/* Subtle top glass bevel edge so driver clearly sees the window descending/rising */}
+              <mesh position={[0, 0.242, 0]} material={mats.chrome}>
+                <boxGeometry args={[0.022, 0.01, 0.82]} />
+              </mesh>
+            </group>
             {/* Rear hardtop quarter glass */}
             <mesh position={[wx, 0.98, 1.08]} material={mats.sideGlass} renderOrder={3}>
               <boxGeometry args={[0.018, 0.48, 0.94]} />

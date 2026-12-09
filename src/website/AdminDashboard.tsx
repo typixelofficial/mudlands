@@ -7,11 +7,13 @@ import {
   Edit3,
   Globe,
   Image as ImageIcon,
+  IndianRupee,
   Lock,
   LogOut,
   Megaphone,
   Package,
   Plus,
+  RotateCcw,
   Save,
   ShieldAlert,
   Trash2,
@@ -21,17 +23,31 @@ import type {
   AnalyticsSummary,
   BillboardAdRecord,
   BillboardLocationId,
+  EconomyConfig,
   GameReleaseRecord,
   ReleasePlatform,
   SiteConfig,
 } from '../types/platform';
 import { BILLBOARD_SLOTS } from '../world/roadNetwork';
+import {
+  buildBalancedRepairQuote,
+  calculateFuelPurchaseCost,
+  calculateMissionProfitProjection,
+  cloneEconomyConfig,
+  DEFAULT_ECONOMY_CONFIG,
+  getRecoveryFeeForCategory,
+  sanitizeEconomyConfig,
+} from '../economy/economyConfig';
+import { PHASE14_MISSIONS } from '../world/missions';
+import { VEHICLE_CATALOG } from '../physics/vehicleConfig';
+import { createPristineComponents } from '../types/game';
+import { useGameStore } from '../store/useGameStore';
 
 interface AdminDashboardProps {
   onNavigate: (path: string) => void;
 }
 
-type AdminTab = 'releases' | 'ads' | 'website' | 'monetization' | 'analytics';
+type AdminTab = 'releases' | 'ads' | 'economy' | 'website' | 'monetization' | 'analytics';
 
 export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
   const [authStatus, setAuthStatus] = useState<{
@@ -51,6 +67,10 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
   const [releases, setReleases] = useState<GameReleaseRecord[]>([]);
   const [billboardAds, setBillboardAds] = useState<BillboardAdRecord[]>([]);
   const [siteConfig, setSiteConfig] = useState<SiteConfig | null>(null);
+  const [economyForm, setEconomyForm] = useState<EconomyConfig>(
+    cloneEconomyConfig(DEFAULT_ECONOMY_CONFIG)
+  );
+  const [savingEconomy, setSavingEconomy] = useState(false);
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
@@ -143,6 +163,9 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
     const adsJson = (await adsRes.json()) as { ads?: BillboardAdRecord[] };
     setReleases(relJson.releases ?? []);
     setSiteConfig(cfgJson);
+    if (cfgJson.economy) {
+      setEconomyForm(sanitizeEconomyConfig(cfgJson.economy));
+    }
     setAnalytics(anaJson.analytics ?? null);
     setBillboardAds(adsJson.ads ?? []);
   };
@@ -288,6 +311,61 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
       await fetchAdminData(token);
     } else {
       setStatusMessage('Failed to save website configuration.');
+    }
+  };
+
+  const handleSaveEconomy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token) return;
+    setSavingEconomy(true);
+    setStatusMessage(null);
+    try {
+      const res = await fetch('/api/admin/economy', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(economyForm),
+      });
+      const data = (await res.json()) as { economy?: EconomyConfig; error?: string };
+      if (!res.ok || !data.economy) {
+        setStatusMessage(data.error || 'Failed to save economy settings.');
+      } else {
+        const clean = sanitizeEconomyConfig(data.economy);
+        setEconomyForm(clean);
+        useGameStore.getState().setEconomyConfig(clean);
+        setStatusMessage('Economy settings saved and synced live across the game.');
+      }
+    } catch {
+      setStatusMessage('Network error saving economy settings.');
+    } finally {
+      setSavingEconomy(false);
+    }
+  };
+
+  const handleResetEconomy = async () => {
+    if (!token) return;
+    setSavingEconomy(true);
+    setStatusMessage(null);
+    try {
+      const res = await fetch('/api/admin/economy/reset', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = (await res.json()) as { economy?: EconomyConfig; error?: string };
+      if (!res.ok || !data.economy) {
+        setStatusMessage(data.error || 'Failed to reset economy settings.');
+      } else {
+        const clean = sanitizeEconomyConfig(data.economy);
+        setEconomyForm(clean);
+        useGameStore.getState().setEconomyConfig(clean);
+        setStatusMessage('Economy settings reset to calibrated Phase 15 balanced defaults.');
+      }
+    } catch {
+      setStatusMessage('Network error resetting economy settings.');
+    } finally {
+      setSavingEconomy(false);
     }
   };
 
@@ -590,6 +668,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
             [
               { id: 'releases', label: 'Releases & Downloads', icon: Package },
               { id: 'ads', label: `Road Advertising (${billboardAds.length})`, icon: Megaphone },
+              { id: 'economy', label: 'Economy Balancing', icon: IndianRupee },
               { id: 'website', label: 'Website & Creator', icon: Globe },
               { id: 'monetization', label: 'Monetization & Billing', icon: CreditCard },
               { id: 'analytics', label: 'Anonymous Analytics', icon: BarChart3 },
@@ -1107,7 +1186,331 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
           </div>
         )}
 
-        {/* TAB 3: WEBSITE & CREATOR PROFILE */}
+        {/* TAB 3: ECONOMY BALANCING (ADMIN ONLY) */}
+        {tab === 'economy' && (() => {
+          const makeWear = (pct: number) => {
+            const c = createPristineComponents(30);
+            const h = Math.max(0, 100 - pct);
+            c.engine = h;
+            c.radiator = h;
+            c.transmission = h;
+            c.brakes = h;
+            c.body = h;
+            c.fuelTank = Math.max(20, h);
+            c.suspension = [h, h, h, h];
+            c.tyres.forEach((t) => {
+              t.health = h;
+              t.wear = pct * 0.7;
+            });
+            return c;
+          };
+          const jeep = VEHICLE_CATALOG[0];
+          const cargo = VEHICLE_CATALOG[VEHICLE_CATALOG.length - 1];
+          const previewTiers = [
+            { label: 'Basic Repair (20% wear)', wear: 20 },
+            { label: 'Moderate Repair (42% wear)', wear: 42 },
+            { label: 'Heavy Repair (68% wear)', wear: 68 },
+            { label: 'Full Restoration (98% wear)', wear: 98 },
+          ];
+          const m1 = PHASE14_MISSIONS[0];
+          const m10 = PHASE14_MISSIONS[PHASE14_MISSIONS.length - 1];
+          const m1Proj = calculateMissionProfitProjection(m1, jeep, economyForm);
+          const m10Proj = calculateMissionProfitProjection(m10, cargo, economyForm);
+
+          return (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <form
+                onSubmit={(e) => void handleSaveEconomy(e)}
+                className="lg:col-span-7 bg-[#12151b] border border-white/10 rounded p-5 space-y-5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-base font-bold text-white uppercase tracking-wider">
+                      In-Game Economy Balancing (Owner Only)
+                    </h2>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Changes are validated server-side and immediately sync to all player sessions.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={savingEconomy}
+                      onClick={() => void handleResetEconomy()}
+                      className="px-3 py-2 rounded bg-white/8 hover:bg-white/15 text-xs font-mono text-zinc-200 flex items-center gap-1.5"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Reset Defaults</span>
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingEconomy}
+                      className="px-4 py-2 rounded bg-orange-500 hover:bg-orange-400 text-zinc-950 font-display text-xs font-bold tracking-wider flex items-center gap-1.5"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{savingEconomy ? 'Saving...' : 'Save Economy'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Core Rates */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-mono text-zinc-400">
+                      Diesel Base Price (₹ / Litre · range ₹2–₹35)
+                    </span>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min={2}
+                      max={35}
+                      value={economyForm.fuelPricePerLiterInr}
+                      onChange={(e) =>
+                        setEconomyForm({
+                          ...economyForm,
+                          fuelPricePerLiterInr: Number(e.target.value),
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-xs font-mono text-white"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-mono text-zinc-400">
+                      Quick Service Base Fee (₹ · range ₹50–₹1000)
+                    </span>
+                    <input
+                      type="number"
+                      step="10"
+                      min={50}
+                      max={1000}
+                      value={economyForm.quickServiceBaseInr}
+                      onChange={(e) =>
+                        setEconomyForm({
+                          ...economyForm,
+                          quickServiceBaseInr: Number(e.target.value),
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-xs font-mono text-white"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-mono text-zinc-400">
+                      Repair Cost Multiplier (0.30x – 3.00x)
+                    </span>
+                    <input
+                      type="number"
+                      step="0.05"
+                      min={0.3}
+                      max={3.0}
+                      value={economyForm.repairCostMultiplier}
+                      onChange={(e) =>
+                        setEconomyForm({
+                          ...economyForm,
+                          repairCostMultiplier: Number(e.target.value),
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-xs font-mono text-white"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-mono text-zinc-400">
+                      Maintenance Wear Multiplier (0.30x – 2.50x)
+                    </span>
+                    <input
+                      type="number"
+                      step="0.05"
+                      min={0.3}
+                      max={2.5}
+                      value={economyForm.maintenanceCostMultiplier}
+                      onChange={(e) =>
+                        setEconomyForm({
+                          ...economyForm,
+                          maintenanceCostMultiplier: Number(e.target.value),
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-xs font-mono text-white"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-mono text-zinc-400">
+                      Recovery Fee Base (₹ · range ₹100–₹1500)
+                    </span>
+                    <input
+                      type="number"
+                      step="25"
+                      min={100}
+                      max={1500}
+                      value={economyForm.recoveryBaseFeeInr}
+                      onChange={(e) =>
+                        setEconomyForm({
+                          ...economyForm,
+                          recoveryBaseFeeInr: Number(e.target.value),
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-xs font-mono text-white"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-mono text-zinc-400">
+                      Red-Light Traffic Fine (₹ · range ₹50–₹2000)
+                    </span>
+                    <input
+                      type="number"
+                      step="25"
+                      min={50}
+                      max={2000}
+                      value={economyForm.trafficFineInr}
+                      onChange={(e) =>
+                        setEconomyForm({
+                          ...economyForm,
+                          trafficFineInr: Number(e.target.value),
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-xs font-mono text-white"
+                    />
+                  </label>
+                  <label className="block space-y-1 sm:col-span-2">
+                    <span className="text-[11px] font-mono text-zinc-400">
+                      Mission Reward Multiplier (0.50x – 3.00x)
+                    </span>
+                    <input
+                      type="number"
+                      step="0.05"
+                      min={0.5}
+                      max={3.0}
+                      value={economyForm.missionRewardMultiplier}
+                      onChange={(e) =>
+                        setEconomyForm({
+                          ...economyForm,
+                          missionRewardMultiplier: Number(e.target.value),
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-xs font-mono text-white"
+                    />
+                  </label>
+                </div>
+
+                {/* NH-66 Toll Tariffs by Vehicle Class */}
+                <div className="pt-3 border-t border-white/10 space-y-2.5">
+                  <p className="font-display text-xs font-bold uppercase tracking-wider text-orange-400">
+                    NH-66 Toll Plaza Tariffs (₹ per Crossing)
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                    {(
+                      [
+                        { key: 'jeep_4x4', label: 'Jeep 4x4' },
+                        { key: 'pickup_truck', label: 'Pickup' },
+                        { key: 'tractor', label: 'Tractor' },
+                        { key: 'medium_truck', label: 'Med Truck' },
+                        { key: 'heavy_truck', label: 'Heavy Truck' },
+                      ] as const
+                    ).map((item) => (
+                      <label key={item.key} className="block space-y-1">
+                        <span className="text-[10px] font-mono text-zinc-400">{item.label}</span>
+                        <input
+                          type="number"
+                          step="5"
+                          min={15}
+                          max={1000}
+                          value={economyForm.tollTariffs[item.key]}
+                          onChange={(e) =>
+                            setEconomyForm({
+                              ...economyForm,
+                              tollTariffs: {
+                                ...economyForm.tollTariffs,
+                                [item.key]: Number(e.target.value),
+                              },
+                            })
+                          }
+                          className="w-full px-2.5 py-1.5 rounded bg-[#0c0f14] border border-white/12 text-xs font-mono text-white"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              </form>
+
+              {/* Live Balanced Preview Panel */}
+              <div className="lg:col-span-5 space-y-4">
+                <div className="bg-[#12151b] border border-white/10 rounded p-4 space-y-3">
+                  <h3 className="font-display text-sm font-bold uppercase tracking-wider text-white">
+                    Live Service &amp; Fuel Cost Preview
+                  </h3>
+                  <table className="w-full text-xs font-mono tabular-nums">
+                    <thead>
+                      <tr className="border-b border-white/10 text-zinc-400 text-left">
+                        <th className="py-1.5">Tier</th>
+                        <th className="py-1.5 text-right">Jeep 4x4</th>
+                        <th className="py-1.5 text-right">Heavy Cargo</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/6">
+                      {previewTiers.map((t) => {
+                        const jQ = buildBalancedRepairQuote(makeWear(t.wear), 'jeep_4x4', economyForm);
+                        const cQ = buildBalancedRepairQuote(makeWear(t.wear), 'cargo_truck', economyForm);
+                        return (
+                          <tr key={t.label}>
+                            <td className="py-1.5 text-zinc-300">{t.label}</td>
+                            <td className="py-1.5 text-right text-emerald-300">₹{jQ.totalCostInr}</td>
+                            <td className="py-1.5 text-right text-amber-300">₹{cQ.totalCostInr}</td>
+                          </tr>
+                        );
+                      })}
+                      <tr>
+                        <td className="py-1.5 text-zinc-300">Full Tank Fuel</td>
+                        <td className="py-1.5 text-right text-emerald-300">
+                          ₹{calculateFuelPurchaseCost(jeep.fuelCapacityLiters, jeep.fuelCapacityLiters, economyForm)}
+                        </td>
+                        <td className="py-1.5 text-right text-amber-300">
+                          ₹{calculateFuelPurchaseCost(cargo.fuelCapacityLiters, cargo.fuelCapacityLiters, economyForm)}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="py-1.5 text-zinc-300">Vehicle Recovery</td>
+                        <td className="py-1.5 text-right text-emerald-300">
+                          ₹{getRecoveryFeeForCategory('jeep_4x4', economyForm)}
+                        </td>
+                        <td className="py-1.5 text-right text-amber-300">
+                          ₹{getRecoveryFeeForCategory('cargo_truck', economyForm)}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="bg-[#12151b] border border-white/10 rounded p-4 space-y-2.5 text-xs font-mono">
+                  <h3 className="font-display text-sm font-bold uppercase tracking-wider text-white">
+                    Mission Profitability Check
+                  </h3>
+                  <div className="p-2.5 rounded bg-black/35 border border-white/8 space-y-1">
+                    <p className="font-sans font-semibold text-white">
+                      #01 {m1.title} (Jeep)
+                    </p>
+                    <p className="text-zinc-400">
+                      Gross ₹{m1Proj.grossBaseRewardInr} − Toll ₹{m1Proj.tollExpensesInr} − Fuel ₹{m1Proj.estimatedFuelCostInr} − Wear ₹{m1Proj.estimatedWearRepairInr}
+                    </p>
+                    <p className="text-emerald-400 font-bold">
+                      Net Profit: +₹{m1Proj.expectedNetProfitInr.toLocaleString('en-IN')} ({m1Proj.profitMarginPct}%)
+                    </p>
+                  </div>
+                  <div className="p-2.5 rounded bg-black/35 border border-white/8 space-y-1">
+                    <p className="font-sans font-semibold text-white">
+                      #10 {m10.title} (Heavy Cargo)
+                    </p>
+                    <p className="text-zinc-400">
+                      Gross ₹{m10Proj.grossBaseRewardInr} − Toll ₹{m10Proj.tollExpensesInr} − Fuel ₹{m10Proj.estimatedFuelCostInr} − Wear ₹{m10Proj.estimatedWearRepairInr}
+                    </p>
+                    <p className="text-emerald-400 font-bold">
+                      Net Profit: +₹{m10Proj.expectedNetProfitInr.toLocaleString('en-IN')} ({m10Proj.profitMarginPct}%)
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* TAB 4: WEBSITE & CREATOR PROFILE */}
         {tab === 'website' && siteConfig && (
           <form
             onSubmit={(e) => void handleSaveSiteConfig(e)}

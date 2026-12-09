@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { DrivetrainMode, EngineStatus, TransmissionMode } from '../types/game';
 import type { DriverInputState } from '../input/inputManager';
 import type { VehicleConfig } from './vehicleConfig';
+import { getVehicleFuelConsumptionMultiplier } from '../economy/economyConfig';
 
 export interface DrivetrainOutput {
   rpm: number;
@@ -18,6 +19,10 @@ export interface DrivetrainOutput {
   fuelPct: number;
   fuelLiters: number;
   fuelLeakRateLps: number;
+  fuelBurnLph: number;
+  kmPerLiter: number;
+  lPer100Km: number;
+  estimatedRangeKm: number;
   engineTempC: number;
   coolantTempC: number;
   oilTempC: number;
@@ -51,6 +56,10 @@ export class DrivetrainController {
   public oilPressureBar = 2.1;
   public clutch = 0;
   public engineStatus: EngineStatus = 'idle';
+  public fuelBurnLph = 0;
+  public kmPerLiter = 11.2;
+  public lPer100Km = 8.9;
+  public estimatedRangeKm = 520;
 
   // Engine startup crank & stall state
   private prevIgnitionOn = true;
@@ -462,6 +471,10 @@ export class DrivetrainController {
         fuelPct: this.getFuelPct(),
         fuelLiters: this.fuelLiters,
         fuelLeakRateLps,
+        fuelBurnLph: 0,
+        kmPerLiter: this.kmPerLiter,
+        lPer100Km: this.lPer100Km,
+        estimatedRangeKm: Math.round(this.fuelLiters * this.kmPerLiter),
         engineTempC: this.engineTempC,
         coolantTempC: this.coolantTempC,
         oilTempC: this.oilTempC,
@@ -577,14 +590,29 @@ export class DrivetrainController {
     const overheatEngineDamagePerSec =
       this.coolantTempC > 108 ? ((this.coolantTempC - 108) / 14) * 2.4 : 0;
 
-    // 10. Real Fuel Consumption (coupled to load, RPM, 4L, and worn engine inefficiency)
+    // 10. Real Vehicle-Specific Fuel Consumption (coupled to class, load, RPM, 4L, and worn engine inefficiency)
+    const classFuelMult = getVehicleFuelConsumptionMultiplier(this.config.category);
     const burnLitersPerSec =
-      (0.0024 +
+      (0.0021 +
         Math.max(driveThrottle, input.throttle * 0.45) *
-          (0.018 + rpmFactor * 0.026) *
+          (0.0155 + rpmFactor * 0.0225) *
           (lowRange ? 1.24 : 1.0)) *
+      classFuelMult *
       (1 + engineWearFrac * 0.28);
     this.fuelLiters = Math.max(0, this.fuelLiters - burnLitersPerSec * dt);
+
+    // Real-time smoothed fuel economy telemetry (km/L, L/100km, remaining range)
+    const speedKmh = absSpeed * 3.6;
+    const instantLph = burnLitersPerSec * 3600;
+    this.fuelBurnLph = THREE.MathUtils.lerp(this.fuelBurnLph, instantLph, Math.min(1, dt * 3.0));
+    const nominalCruiseKmpl = 11.4 / classFuelMult;
+    const instantKmpl =
+      speedKmh > 4 && instantLph > 0.25
+        ? THREE.MathUtils.clamp((speedKmh / instantLph) * 2.1, 2.2, 18.5)
+        : nominalCruiseKmpl * (lowRange ? 0.72 : 0.94);
+    this.kmPerLiter = THREE.MathUtils.lerp(this.kmPerLiter, instantKmpl, Math.min(1, dt * 1.4));
+    this.lPer100Km = Math.round((100 / Math.max(1.5, this.kmPerLiter)) * 10) / 10;
+    this.estimatedRangeKm = Math.max(0, Math.round(this.fuelLiters * this.kmPerLiter));
 
     // 11. Severely damaged transmission (< 32% health) can pop out of gear under heavy load
     if (
@@ -655,6 +683,10 @@ export class DrivetrainController {
       fuelPct: this.getFuelPct(),
       fuelLiters: this.fuelLiters,
       fuelLeakRateLps,
+      fuelBurnLph: Math.round(this.fuelBurnLph * 10) / 10,
+      kmPerLiter: Math.round(this.kmPerLiter * 10) / 10,
+      lPer100Km: this.lPer100Km,
+      estimatedRangeKm: this.estimatedRangeKm,
       engineTempC: this.engineTempC,
       coolantTempC: this.coolantTempC,
       oilTempC: this.oilTempC,

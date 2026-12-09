@@ -340,11 +340,13 @@ class SoundEngine {
     inCockpit?: boolean;
     wiperSpeed?: number;
     waterDepthM?: number;
+    windowOpenFactor?: number; // 0 (closed) .. 1 (fully open)
   }): void {
     if (!this.initialized || !this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
     const inCockpit = params.inCockpit === true;
-    const cabinDamp = inCockpit ? 0.72 : 1.0;
+    const winOpen = Math.max(0, Math.min(1, params.windowOpenFactor ?? 0));
+    const cabinDamp = inCockpit ? 0.68 + winOpen * 0.28 : 1.0;
 
     const engineOn = params.engineActive !== false && params.rpm > 120;
     const rpmNorm = Math.max(0, Math.min(1, (params.rpm - 750) / (params.maxRpm - 750)));
@@ -352,14 +354,14 @@ class SoundEngine {
 
     this.oscPrimary?.frequency.setTargetAtTime(fundamental, now, 0.04);
     this.oscSub?.frequency.setTargetAtTime(fundamental * 0.5, now, 0.04);
-    // Slightly warmer muffled diesel filter inside enclosed cabin
+    // Slightly warmer muffled diesel filter inside enclosed cabin; opens up crisply when windows roll down
     this.engineFilter?.frequency.setTargetAtTime(
-      (175 + rpmNorm * 640 + params.throttle * 260) * (inCockpit ? 0.76 : 1.0),
+      (175 + rpmNorm * 640 + params.throttle * 260) * (inCockpit ? 0.74 + winOpen * 0.24 : 1.0),
       now,
       0.05
     );
     this.engineGain?.gain.setTargetAtTime(
-      engineOn ? (0.11 + params.throttle * 0.1 + rpmNorm * 0.07) * (inCockpit ? 0.88 : 1.0) : 0,
+      engineOn ? (0.11 + params.throttle * 0.1 + rpmNorm * 0.07) * (inCockpit ? 0.86 + winOpen * 0.12 : 1.0) : 0,
       now,
       0.08
     );
@@ -430,18 +432,23 @@ class SoundEngine {
     this.surfaceFilter?.Q.setTargetAtTime(targetQ, now, 0.08);
     this.surfaceGain?.gain.setTargetAtTime(Math.min(0.38, targetSurfGain * cabinDamp), now, 0.08);
 
-    // Exterior rain vs muffled interior cockpit roof patter
+    // Exterior rain & road wind rush increases noticeably when side windows are rolled down!
     const isRain = params.weather === 'rain';
     const isMist = params.weather === 'mist';
-    const extRainTarget = isRain ? (inCockpit ? 0.06 : 0.18) : isMist ? 0.03 : 0.01;
-    const cabinRainTarget = isRain && inCockpit ? 0.14 : 0;
+    const windOpenRush = inCockpit ? winOpen * (0.018 + speedFactor * 0.075) : 0;
+    const extRainTarget = isRain
+      ? (inCockpit ? 0.055 + winOpen * 0.125 : 0.18) + windOpenRush
+      : isMist
+        ? 0.03 + windOpenRush
+        : 0.01 + windOpenRush;
+    const cabinRainTarget = isRain && inCockpit ? 0.14 * (1 - winOpen * 0.35) : 0;
 
     this.rainFilter?.frequency.setTargetAtTime(
-      isRain ? (inCockpit ? 780 : 1250) : 620,
+      isRain ? (inCockpit ? 780 + winOpen * 460 : 1250) : 620 + winOpen * 420,
       now,
-      0.18
+      0.16
     );
-    this.rainGain?.gain.setTargetAtTime(extRainTarget, now, 0.2);
+    this.rainGain?.gain.setTargetAtTime(extRainTarget, now, 0.18);
 
     this.cabinRainFilter?.frequency.setTargetAtTime(540 + speedFactor * 160, now, 0.18);
     this.cabinRainGain?.gain.setTargetAtTime(cabinRainTarget, now, 0.2);
@@ -452,6 +459,99 @@ class SoundEngine {
       wSpd > 0.35 ? Math.min(0.055, (wSpd - 0.35) * 0.018) * (inCockpit ? 1.0 : 0.22) : 0;
     this.wiperFilter?.frequency.setTargetAtTime(isRain ? 460 + wSpd * 80 : 680 + wSpd * 95, now, 0.05);
     this.wiperGain?.gain.setTargetAtTime(wiperTarget, now, 0.04);
+  }
+
+  /** Realistic electric power-window motor hum when opening/closing door glass */
+  playWindowMotor(opening: boolean): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.paused) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const oscHarm = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+
+    osc.type = 'sawtooth';
+    oscHarm.type = 'triangle';
+    const startFreq = opening ? 168 : 148;
+    const endFreq = opening ? 142 : 176;
+    osc.frequency.setValueAtTime(startFreq, now);
+    osc.frequency.linearRampToValueAtTime(endFreq, now + 0.92);
+    oscHarm.frequency.setValueAtTime(startFreq * 2.02, now);
+    oscHarm.frequency.linearRampToValueAtTime(endFreq * 2.02, now + 0.92);
+
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(380, now);
+    filter.Q.value = 1.8;
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.075, now + 0.07);
+    gain.gain.setValueAtTime(0.068, now + 0.82);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.98);
+
+    osc.connect(filter);
+    oscHarm.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+
+    osc.start(now);
+    oscHarm.start(now);
+    osc.stop(now + 1.02);
+    oscHarm.stop(now + 1.02);
+  }
+
+  /** Tactile metallic seatbelt click */
+  playSeatbeltClick(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.paused) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1150, now);
+    osc.frequency.exponentialRampToValueAtTime(420, now + 0.065);
+    gain.gain.setValueAtTime(0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.08);
+  }
+
+  /** Subtle smartphone UI tap / QR lock-on chirp */
+  playQrScanChirp(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.paused) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1320, now);
+    osc.frequency.setValueAtTime(1760, now + 0.055);
+    gain.gain.setValueAtTime(0.09, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.15);
+  }
+
+  /** Crisp two-tone payment verified chime */
+  playPaymentSuccessChime(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.paused) return;
+    const now = this.ctx.currentTime;
+    [880, 1174.66, 1760].forEach((freq, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + idx * 0.075;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.11, t + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.26);
+    });
   }
 
   dispose(): void {

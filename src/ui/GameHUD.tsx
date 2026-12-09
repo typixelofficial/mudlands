@@ -45,7 +45,9 @@ import { TRAFFIC_SIGNALS } from '../world/trafficSystem';
 import { getMissionById } from '../world/missions';
 import { soundEngine } from '../audio/soundEngine';
 import { inputManager } from '../input/inputManager';
-import { buildRepairQuote, FUEL_PRICE_PER_LITER_INR } from '../physics/damageAndRollover';
+import { buildRepairQuote } from '../physics/damageAndRollover';
+import { calculateFuelPurchaseCost } from '../economy/economyConfig';
+import { getVehicleConfigById } from '../physics/vehicleConfig';
 import type { DrivetrainMode } from '../types/game';
 
 const DRIVETRAIN_MODES: DrivetrainMode[] = ['2WD', '4H', '4L'];
@@ -222,6 +224,16 @@ export function GameHUD({ onOpenGarage }: { onOpenGarage?: () => void }) {
   const recentMissionNotice = useGameStore((s) => s.recentMissionNotice);
   const clearMissionNotice = useGameStore((s) => s.clearMissionNotice);
   const abandonActiveMission = useGameStore((s) => s.abandonActiveMission);
+  const activeVehicleId = useGameStore((s) => s.activeVehicleId);
+  const economyConfig = useGameStore((s) => s.economyConfig);
+  const leftWindowTarget = useGameStore((s) => s.leftWindowTarget);
+  const rightWindowTarget = useGameStore((s) => s.rightWindowTarget);
+  const toggleLeftWindow = useGameStore((s) => s.toggleLeftWindow);
+  const toggleRightWindow = useGameStore((s) => s.toggleRightWindow);
+  const openDriverPhone = useGameStore((s) => s.openDriverPhone);
+  const closeDriverPhone = useGameStore((s) => s.closeDriverPhone);
+  const phoneState = useGameStore((s) => s.phoneState);
+  const detectedQrBoard = useGameStore((s) => s.detectedQrBoard);
 
   // Interactive HUD pedal, steer & handbrake state
   const [activeSteerBtn, setActiveSteerBtn] = useState<'left' | 'right' | null>(null);
@@ -393,11 +405,16 @@ export function GameHUD({ onOpenGarage }: { onOpenGarage?: () => void }) {
     telemetry.warnings.tyre ||
     telemetry.warnings.transmission;
   const puncturedCount = telemetry.components.tyres.filter((t) => t.punctured).length;
-  const repairQuote = buildRepairQuote(telemetry.components);
+  const activeVehicleCfg = getVehicleConfigById(activeVehicleId);
+  const repairQuote = buildRepairQuote(telemetry.components, activeVehicleCfg.category);
   const missingFuelLiters = Math.max(0, telemetry.fuelCapacityLiters - telemetry.fuelLiters);
+  const missingFuelCost =
+    missingFuelLiters >= 1
+      ? calculateFuelPurchaseCost(missingFuelLiters, telemetry.fuelCapacityLiters, economyConfig)
+      : 0;
   const oneClickServiceCost = Math.max(
-    150,
-    repairQuote.totalCostInr + (missingFuelLiters >= 1 ? Math.ceil(missingFuelLiters * FUEL_PRICE_PER_LITER_INR) : 0)
+    economyConfig.quickServiceBaseInr,
+    repairQuote.totalCostInr + missingFuelCost
   );
   const isOverDamagedOrImmobilized =
     damageRounded >= 35 ||
@@ -880,6 +897,18 @@ export function GameHUD({ onOpenGarage }: { onOpenGarage?: () => void }) {
           </div>
         )}
 
+        {/* Compact Live Fuel Economy & Range Chip */}
+        <div className="px-2.5 py-1 rounded-lg bg-black/78 border border-white/15 text-[10px] font-mono text-zinc-200 tabular-nums flex items-center gap-2">
+          <Fuel className={`w-3 h-3 shrink-0 ${telemetry.fuelPct < 18 ? 'text-red-400' : 'text-amber-400'}`} />
+          <span>{telemetry.fuelLiters.toFixed(0)}L</span>
+          <span className="text-zinc-500">·</span>
+          <span className="text-emerald-300">
+            {telemetry.kmPerLiter > 0.1 ? `${telemetry.kmPerLiter.toFixed(1)} km/L` : `${telemetry.fuelBurnLph.toFixed(1)} L/h`}
+          </span>
+          <span className="text-zinc-500">·</span>
+          <span className="text-zinc-300">~{Math.round(telemetry.estimatedRangeKm)}km</span>
+        </div>
+
         {/* Contextual Terrain / Mud / Water depth alert ONLY when relevant */}
         {(telemetry.mudSinkage > 0.22 || telemetry.waterDepthM > 0.08) && (
           <div className="px-2.5 py-1 rounded-lg bg-black/80 border border-white/15 text-[10px] font-mono text-zinc-200 tabular-nums flex items-center gap-2">
@@ -1138,14 +1167,61 @@ export function GameHUD({ onOpenGarage }: { onOpenGarage?: () => void }) {
           <Truck className="w-4.5 h-4.5" />
         </button>
 
-        {/* 13. MudPay In-Game Smartphone (Toll & ATM Wallet) */}
+        {/* 13a. Left Door Window Roll Up/Down */}
         <button
           type="button"
-          onClick={() => togglePanel('phone')}
-          title="MudPay In-Game Phone (Toll Gate & ATM Wallet)"
-          aria-label="MudPay Phone"
+          onClick={() => {
+            soundEngine.unlock();
+            toggleLeftWindow();
+          }}
+          title={leftWindowTarget > 0.5 ? 'Close Left Window ([)' : 'Open Left Window ([)'}
+          aria-label="Toggle Left Door Window"
+          className={`w-9 h-9 rounded-lg flex flex-col items-center justify-center text-[9px] font-mono font-bold transition-colors shrink-0 ${
+            leftWindowTarget > 0.5
+              ? 'bg-sky-500/28 text-sky-300 border border-sky-400/50'
+              : 'text-zinc-300 hover:bg-white/12'
+          }`}
+        >
+          <span>W·L</span>
+          <span className="text-[7px] leading-none opacity-80">{leftWindowTarget > 0.5 ? 'OPEN' : 'SHUT'}</span>
+        </button>
+
+        {/* 13b. Right Driver Window Roll Up/Down (Required for Toll QR Scan) */}
+        <button
+          type="button"
+          onClick={() => {
+            soundEngine.unlock();
+            toggleRightWindow();
+          }}
+          title={rightWindowTarget > 0.5 ? 'Close Right Driver Window (])' : 'Open Right Driver Window (])'}
+          aria-label="Toggle Right Driver Window"
+          className={`w-9 h-9 rounded-lg flex flex-col items-center justify-center text-[9px] font-mono font-bold transition-colors shrink-0 ${
+            rightWindowTarget > 0.5
+              ? 'bg-sky-500/28 text-sky-300 border border-sky-400/50'
+              : nearbyToll && !nearbyToll.barrierOpen
+                ? 'bg-amber-500/22 text-amber-300 border border-amber-400/50'
+                : 'text-zinc-300 hover:bg-white/12'
+          }`}
+        >
+          <span>W·R</span>
+          <span className="text-[7px] leading-none opacity-80">{rightWindowTarget > 0.5 ? 'OPEN' : 'SHUT'}</span>
+        </button>
+
+        {/* 13c. Physical 3D Driver Smartphone (MudPay QR Scanner & Wallet) */}
+        <button
+          type="button"
+          onClick={() => {
+            soundEngine.unlock();
+            if (activePanel === 'phone' || phoneState === 'active') {
+              closeDriverPhone();
+            } else {
+              openDriverPhone(nearbyToll && !nearbyToll.barrierOpen ? 'qr_scanner' : 'home');
+            }
+          }}
+          title="Driver 3D Smartphone · Toll QR Scanner & Wallet (;)"
+          aria-label="Driver Smartphone"
           className={`w-9 h-9 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
-            activePanel === 'phone'
+            activePanel === 'phone' || phoneState === 'active'
               ? 'bg-emerald-500 text-zinc-950'
               : (nearbyToll && !nearbyToll.barrierOpen) || nearAtmZone
                 ? 'bg-amber-500 text-zinc-950'
@@ -1303,7 +1379,9 @@ export function GameHUD({ onOpenGarage }: { onOpenGarage?: () => void }) {
               <p className="text-[11px] text-zinc-300">
                 {nearbyToll.barrierOpen
                   ? 'Toll Paid · Barrier Open — Proceed'
-                  : `Toll Fee ₹${nearbyToll.feeInr} · ${Math.round(nearbyToll.distanceM)}m ahead · Press Enter`}
+                  : detectedQrBoard
+                    ? `Toll ₹${nearbyToll.feeInr} · ${rightWindowTarget > 0.5 ? 'Window Open' : 'Press ] to Open Window'} · Scan Booth QR`
+                    : `Toll Fee ₹${nearbyToll.feeInr} · ${Math.round(nearbyToll.distanceM)}m ahead · Stop at Booth QR`}
               </p>
             </div>
             {!nearbyToll.barrierOpen && (
@@ -1311,11 +1389,11 @@ export function GameHUD({ onOpenGarage }: { onOpenGarage?: () => void }) {
                 type="button"
                 onClick={() => {
                   soundEngine.unlock();
-                  openPanel('phone');
+                  openDriverPhone('qr_scanner');
                 }}
                 className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-display text-xs font-bold whitespace-nowrap"
               >
-                Pay with MudPay
+                Scan Toll QR
               </button>
             )}
           </div>

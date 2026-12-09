@@ -1,5 +1,11 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
 import * as THREE from 'three';
+import type {
+  DriverHandActionType,
+  DriverPhoneMode,
+  DriverPhoneState,
+} from '../../types/game';
+import { DriverSmartphone3D } from './DriverSmartphone3D';
 
 export interface DriverRigSyncParams {
   steeringWheelRad: number;
@@ -9,7 +15,14 @@ export interface DriverRigSyncParams {
   clutch: number;
   brake: number;
   accel: number;
+  handbrake: boolean;
   seatBeltOn: boolean;
+  speedKmh: number;
+  phoneState: DriverPhoneState;
+  phoneMode: DriverPhoneMode;
+  hasNearbyQr: boolean;
+  driverHandAction: { type: DriverHandActionType; ts: number };
+  onPhoneTransitionComplete?: (nextState: DriverPhoneState) => void;
   dt: number;
 }
 
@@ -17,25 +30,24 @@ export interface DriverRigHandle {
   sync: (params: DriverRigSyncParams) => void;
 }
 
-// Steering wheel geometry constants matching redesigned JeepInteriorModule EXACTLY:
-// Wheel parent [0.36, 0.75, -0.24] + tilted wheel offset [0, 0.06, 0.17] = [0.36, 0.81, -0.07]
+// Steering wheel geometry constants matching JeepInteriorModule EXACTLY:
 const WHEEL_CENTER = new THREE.Vector3(0.36, 0.81, -0.07);
 const WHEEL_TILT_EULER = new THREE.Euler(0.4, 0, 0, 'XYZ');
 const WHEEL_RIM_RADIUS = 0.168;
 
-// Shoulder anchors behind cockpit eye [0.36, 1.07, 0.50] (zero near-plane clipping!)
+// Shoulder anchors behind cockpit eye [0.36, 1.07, 0.50]
 const LEFT_SHOULDER = new THREE.Vector3(0.17, 0.83, 0.53);
 const RIGHT_SHOULDER = new THREE.Vector3(0.55, 0.83, 0.53);
 const UPPER_ARM_LEN = 0.36;
 const FOREARM_LEN = 0.34;
 
-// Hip anchors on driver seat cushion (driver seat at [0.36, 0.35, 0.52])
+// Hip anchors on driver seat cushion
 const LEFT_HIP = new THREE.Vector3(0.255, 0.43, 0.38);
 const RIGHT_HIP = new THREE.Vector3(0.465, 0.43, 0.38);
 const THIGH_LEN = 0.43;
 const SHIN_LEN = 0.43;
 
-// Pole vectors keep elbows naturally outside ribs and knees comfortably forward/up
+// Pole vectors keep elbows naturally outside ribs and knees forward/up
 const LEFT_ARM_POLE = new THREE.Vector3(-0.42, -0.78, 0.18).normalize();
 const RIGHT_ARM_POLE = new THREE.Vector3(0.42, -0.78, 0.18).normalize();
 const LEG_POLE = new THREE.Vector3(0, 0.94, -0.34).normalize();
@@ -45,7 +57,18 @@ const CLUTCH_PIVOT = new THREE.Vector3(0.22, 0.42, -0.4);
 const BRAKE_PIVOT = new THREE.Vector3(0.35, 0.42, -0.4);
 const ACCEL_PIVOT = new THREE.Vector3(0.48, 0.42, -0.4);
 
-// Seat belt B-pillar anchor & console latch anchor for smooth buckled/unbuckled animation
+// Interactive Cabin Control Anchor Points (RHD)
+const HANDBRAKE_GRIP_POS = new THREE.Vector3(0.08, 0.61, 0.04);
+const INDICATOR_STALK_POS = new THREE.Vector3(0.495, 0.805, -0.14);
+const WINDOW_SWITCH_POS = new THREE.Vector3(0.67, 0.545, -0.05);
+const SEATBELT_LATCH_HAND_POS = new THREE.Vector3(0.16, 0.56, 0.25);
+
+// Physical 3D Smartphone Motion Waypoints
+const PHONE_POCKET_POS = new THREE.Vector3(0.56, 0.50, 0.36);
+const PHONE_VIEW_POS = new THREE.Vector3(0.48, 0.88, 0.15);
+const PHONE_QR_AIM_POS = new THREE.Vector3(0.61, 0.93, 0.05);
+
+// Seat belt B-pillar anchor & console latch anchor
 const BELT_TOP_ANCHOR = new THREE.Vector3(0.68, 1.01, 0.49);
 const BELT_BUCKLE_LATCH = new THREE.Vector3(0.145, 0.51, 0.25);
 const BELT_RETRACTED_END = new THREE.Vector3(0.69, 0.62, 0.51);
@@ -68,6 +91,7 @@ const _rightKnee = new THREE.Vector3();
 const _wheelLeftTarget = new THREE.Vector3();
 const _wheelRightTarget = new THREE.Vector3();
 const _shifterHandTarget = new THREE.Vector3();
+const _phoneHandTarget = new THREE.Vector3();
 const _leftPadPos = new THREE.Vector3();
 const _rightPadPos = new THREE.Vector3();
 const _brakePadPos = new THREE.Vector3();
@@ -80,6 +104,8 @@ const _handRight = new THREE.Vector3();
 const _handMat = new THREE.Matrix4();
 const _wheelHandQuat = new THREE.Quaternion();
 const _shiftHandQuat = new THREE.Quaternion();
+const _phoneHandQuat = new THREE.Quaternion();
+const _phoneEuler = new THREE.Euler();
 
 function solveTwoBoneIK(
   root: THREE.Vector3,
@@ -230,10 +256,16 @@ function GloveHandMesh({ side, materials }: GloveHandProps) {
 }
 
 /**
- * Complete Articulated 3D Off-Road Truck Driver Rig:
- * - Sculpted torso jacket seated cleanly below eye level (visible when glancing down & in 3rd-person view)
- * - Animated 3-point Seat Belt with chrome tongue & orange-stitched webbing (buckles/retracts with U key)
- * - 2-bone IK Left & Right Arms + Gloved Hands synced to Steering Wheel & H-Pattern Gear Lever
+ * Complete Articulated 3D Off-Road Driver Rig (Phase 15 Upgraded):
+ * - 2-bone IK Left & Right Arms + Gloved Hands synced to:
+ *   1. Steering wheel rim (8:30 & 3:30 ergonomic grip)
+ *   2. H-pattern Gear Lever shifting (left hand)
+ *   3. Mechanical Handbrake pull/release (left hand brief reach)
+ *   4. Seatbelt buckle/unbuckle (left hand brief reach + 3-point strap retraction)
+ *   5. Indicator stalk flick & Door Window switch tap (right hand brief reach)
+ *   6. Physical 3D Driver Smartphone: Right hand reaches to right pocket -> draws phone ->
+ *      raises phone into natural viewing angle -> angles toward open right window for QR toll scan ->
+ *      stows phone back in pocket -> returns hand smoothly to steering wheel!
  * - 2-bone IK Legs & Leather Boots synced to Clutch, Brake & Accelerator Pedals
  */
 export const DriverRigModule = forwardRef<DriverRigHandle>(function DriverRigModule(_, ref) {
@@ -244,6 +276,7 @@ export const DriverRigModule = forwardRef<DriverRigHandle>(function DriverRigMod
   const rightUpperArmRef = useRef<THREE.Group>(null);
   const rightForearmRef = useRef<THREE.Group>(null);
   const rightHandRef = useRef<THREE.Group>(null);
+  const phoneMountRef = useRef<THREE.Group>(null);
 
   const leftThighRef = useRef<THREE.Group>(null);
   const leftShinRef = useRef<THREE.Group>(null);
@@ -264,6 +297,16 @@ export const DriverRigModule = forwardRef<DriverRigHandle>(function DriverRigMod
     leftFootPress: 0,
     rightFootPress: 0,
     beltBlend: 1,
+    // Phase 15 smartphone animation progress: 0 = on wheel, 0.45 = at pocket, 1.0 = raised in front of driver
+    phoneProgress: 0,
+    phoneQrAimBlend: 0,
+    // Brief left/right interaction pulse animations
+    prevHandbrake: false,
+    handbrakePulse: 0,
+    seatbeltPulse: 0,
+    indicatorPulse: 0,
+    windowPulse: 0,
+    lastActionTs: 0,
   });
 
   const materials = useMemo(
@@ -347,13 +390,38 @@ export const DriverRigModule = forwardRef<DriverRigHandle>(function DriverRigMod
       clutch,
       brake,
       accel,
+      handbrake,
       seatBeltOn,
+      speedKmh,
+      phoneState,
+      phoneMode,
+      hasNearbyQr,
+      driverHandAction,
+      onPhoneTransitionComplete,
       dt,
     }) {
       const a = animRef.current;
       const safeDt = Math.min(Math.max(dt, 0.001), 0.05);
 
-      // === 1. STEERING WHEEL RIM GRIP TARGETS (8:30 & 3:30 grip keeping OLED instrument cluster 100% clear) ===
+      // Detect discrete control actions to fire realistic hand-reach pulses
+      if (handbrake !== a.prevHandbrake) {
+        a.prevHandbrake = handbrake;
+        a.handbrakePulse = 0.45;
+      }
+      if (driverHandAction.ts > a.lastActionTs) {
+        a.lastActionTs = driverHandAction.ts;
+        if (driverHandAction.type === 'handbrake') a.handbrakePulse = 0.45;
+        else if (driverHandAction.type === 'seatbelt') a.seatbeltPulse = 0.52;
+        else if (driverHandAction.type === 'indicator') a.indicatorPulse = 0.36;
+        else if (driverHandAction.type === 'window') a.windowPulse = 0.42;
+      }
+
+      a.handbrakePulse = Math.max(0, a.handbrakePulse - safeDt);
+      a.seatbeltPulse = Math.max(0, a.seatbeltPulse - safeDt);
+      a.indicatorPulse = Math.max(0, a.indicatorPulse - safeDt);
+      a.windowPulse = Math.max(0, a.windowPulse - safeDt);
+
+      // === 1. STEERING WHEEL RIM GRIP TARGETS ===
       const leftDelta = ergonomicGripDelta(steeringWheelRad, -1.38, 1.12);
       const rightDelta = ergonomicGripDelta(steeringWheelRad, -1.12, 1.38);
 
@@ -368,7 +436,7 @@ export const DriverRigModule = forwardRef<DriverRigHandle>(function DriverRigMod
       _wheelRightTarget.z += 0.055;
       _wheelRightTarget.x += 0.012;
 
-      // === 2. LEFT HAND SHIFTING BLEND (RHD: gear lever is to driver's left) ===
+      // === 2. LEFT HAND: STEERING + GEAR SHIFTING + HANDBRAKE + SEATBELT ===
       let targetShiftBlend = 0;
       if (isShifting) {
         targetShiftBlend = shiftProgress < 0.88 ? 1.0 : 0.35;
@@ -381,17 +449,78 @@ export const DriverRigModule = forwardRef<DriverRigHandle>(function DriverRigMod
       );
       if (a.shiftBlend < 0.002) a.shiftBlend = 0;
 
-      // Gear knob grasp point (wrist sits cleanly behind/above knob)
       _shifterHandTarget.set(gearKnobPos.x + 0.02, gearKnobPos.y + 0.04, gearKnobPos.z + 0.068);
-
       _leftWrist.lerpVectors(_wheelLeftTarget, _shifterHandTarget, a.shiftBlend);
       const arcLift = Math.sin(a.shiftBlend * Math.PI);
       _leftWrist.y += arcLift * 0.065;
       _leftWrist.z += arcLift * 0.055;
 
-      _rightWrist.copy(_wheelRightTarget);
+      // Blend left hand briefly to handbrake lever or seatbelt latch when toggled
+      if (a.handbrakePulse > 0 && a.shiftBlend < 0.25) {
+        const w = Math.sin((a.handbrakePulse / 0.45) * Math.PI);
+        _leftWrist.lerp(HANDBRAKE_GRIP_POS, w * 0.92);
+      } else if (a.seatbeltPulse > 0 && a.shiftBlend < 0.25) {
+        const w = Math.sin((a.seatbeltPulse / 0.52) * Math.PI);
+        _leftWrist.lerp(SEATBELT_LATCH_HAND_POS, w * 0.88);
+      }
 
-      // === 3. 2-BONE ARM IK & GLOVED HANDS ===
+      // === 3. RIGHT HAND: STEERING + PHYSICAL 3D SMARTPHONE + INDICATOR STALK + WINDOW SWITCH ===
+      const wantPhoneOut = phoneState === 'drawing' || phoneState === 'active';
+      const targetPhoneProg = wantPhoneOut ? 1 : 0;
+      const phoneSpeed = wantPhoneOut ? 1.55 : 1.75; // ~0.64s realistic pocket-to-view motion
+      if (a.phoneProgress < targetPhoneProg) {
+        a.phoneProgress = Math.min(1, a.phoneProgress + safeDt * phoneSpeed);
+        if (a.phoneProgress >= 0.99 && phoneState === 'drawing') {
+          onPhoneTransitionComplete?.('active');
+        }
+      } else if (a.phoneProgress > targetPhoneProg) {
+        a.phoneProgress = Math.max(0, a.phoneProgress - safeDt * phoneSpeed);
+        if (a.phoneProgress <= 0.01 && phoneState === 'stowing') {
+          onPhoneTransitionComplete?.('stowed');
+        }
+      }
+
+      // Safe Driving Mode: only angle smartphone out toward toll QR board when slow/stopped
+      const safeToAimQr =
+        phoneState === 'active' &&
+        phoneMode === 'qr_scanner' &&
+        hasNearbyQr &&
+        speedKmh <= 8.5;
+      a.phoneQrAimBlend = THREE.MathUtils.lerp(
+        a.phoneQrAimBlend,
+        safeToAimQr ? 1 : 0,
+        1 - Math.exp(-8 * safeDt)
+      );
+
+      // 2-stage natural path:
+      // 0.00 -> 0.42: Right hand leaves steering wheel and reaches down to right hip pocket
+      // 0.42 -> 1.00: Right hand lifts physical 3D smartphone smoothly into driver view / QR aim pose
+      const p = a.phoneProgress;
+      if (p <= 0.001) {
+        _rightWrist.copy(_wheelRightTarget);
+      } else if (p < 0.42) {
+        const sub = THREE.MathUtils.smoothstep(p, 0, 0.42);
+        _rightWrist.lerpVectors(_wheelRightTarget, PHONE_POCKET_POS, sub);
+        _rightWrist.x += Math.sin(sub * Math.PI) * 0.06;
+      } else {
+        const sub = THREE.MathUtils.smoothstep(p, 0.42, 1.0);
+        _phoneHandTarget.lerpVectors(PHONE_VIEW_POS, PHONE_QR_AIM_POS, a.phoneQrAimBlend);
+        _rightWrist.lerpVectors(PHONE_POCKET_POS, _phoneHandTarget, sub);
+        _rightWrist.x += Math.sin(sub * Math.PI) * 0.04;
+      }
+
+      // Right hand indicator stalk flick or window switch tap (when not holding phone)
+      if (p < 0.08) {
+        if (a.windowPulse > 0) {
+          const w = Math.sin((a.windowPulse / 0.42) * Math.PI);
+          _rightWrist.lerp(WINDOW_SWITCH_POS, w * 0.92);
+        } else if (a.indicatorPulse > 0) {
+          const w = Math.sin((a.indicatorPulse / 0.36) * Math.PI);
+          _rightWrist.lerp(INDICATOR_STALK_POS, w * 0.85);
+        }
+      }
+
+      // === 4. 2-BONE ARM IK & GLOVED HANDS ===
       solveTwoBoneIK(LEFT_SHOULDER, _leftWrist, UPPER_ARM_LEN, FOREARM_LEN, LEFT_ARM_POLE, _leftElbow);
       solveTwoBoneIK(RIGHT_SHOULDER, _rightWrist, UPPER_ARM_LEN, FOREARM_LEN, RIGHT_ARM_POLE, _rightElbow);
 
@@ -413,15 +542,35 @@ export const DriverRigModule = forwardRef<DriverRigHandle>(function DriverRigMod
         rightHandRef.current.position.copy(_rightWrist);
         _vC.set(-Math.cos(rightRimAngle) * 0.45 + 0.35, 0.72, 0.25).normalize();
         orientHand(_rightElbow, _rightWrist, _vC, _wheelHandQuat);
-        rightHandRef.current.quaternion.copy(_wheelHandQuat);
+
+        // Phone grip orientation: palm faces driver/window so OLED screen is directly legible
+        const phoneHoldBlend = THREE.MathUtils.smoothstep(p, 0.44, 0.95);
+        if (phoneHoldBlend > 0.005) {
+          _phoneEuler.set(
+            -0.38 - a.phoneQrAimBlend * 0.12,
+            0.22 - a.phoneQrAimBlend * 0.78,
+            0.18,
+            'YXZ'
+          );
+          _phoneHandQuat.setFromEuler(_phoneEuler);
+          rightHandRef.current.quaternion.copy(_wheelHandQuat).slerp(_phoneHandQuat, phoneHoldBlend);
+        } else {
+          rightHandRef.current.quaternion.copy(_wheelHandQuat);
+        }
       }
 
-      // === 4. ANIMATED 3-POINT DRIVER SEAT BELT (BUCKLED ACROSS CHEST vs RETRACTED) ===
+      // Show physical 3D smartphone once hand reaches pocket (p > 0.38)
+      if (phoneMountRef.current) {
+        phoneMountRef.current.visible = p > 0.38;
+        const popScale = THREE.MathUtils.smoothstep(p, 0.38, 0.56);
+        phoneMountRef.current.scale.setScalar(Math.max(0.001, popScale));
+      }
+
+      // === 5. ANIMATED 3-POINT DRIVER SEAT BELT ===
       const targetBelt = seatBeltOn ? 1 : 0;
       a.beltBlend = THREE.MathUtils.lerp(a.beltBlend, targetBelt, 1 - Math.exp(-10 * safeDt));
 
       _beltEndPos.lerpVectors(BELT_RETRACTED_END, BELT_BUCKLE_LATCH, a.beltBlend);
-      // Chest contour waypoint so the diagonal strap hugs the front of the driver's torso jacket cleanly
       _beltMidChest.set(
         THREE.MathUtils.lerp(0.685, 0.42, a.beltBlend),
         THREE.MathUtils.lerp(0.81, 0.75, a.beltBlend),
@@ -440,7 +589,7 @@ export const DriverRigModule = forwardRef<DriverRigHandle>(function DriverRigMod
         beltLapSegRef.current.scale.set(a.beltBlend, 1, 1);
       }
 
-      // === 5. ANIMATED PEDALS & DRIVER LEGS / BOOTS ===
+      // === 6. ANIMATED PEDALS & DRIVER LEGS / BOOTS ===
       const clutchRotX = -0.28 + clutch * 0.34;
       const brakeRotX = -0.28 + brake * 0.32;
       const accelRotX = -0.28 + accel * 0.36;
@@ -490,24 +639,22 @@ export const DriverRigModule = forwardRef<DriverRigHandle>(function DriverRigMod
 
   return (
     <group name="Driver-Articulated-Rig">
-      {/* === DRIVER TORSO JACKET (STRICTLY BELOW EYE Y=1.07 SO ZERO CAMERA CLIPPING!) === */}
+      {/* === DRIVER TORSO JACKET === */}
       <group position={[0.36, 0.65, 0.54]} rotation={[-0.14, 0, 0]}>
         <mesh material={materials.shirtOlive} castShadow>
           <boxGeometry args={[0.34, 0.4, 0.18]} />
         </mesh>
-        {/* Jacket collar & shoulder yoke */}
         <mesh position={[0, 0.19, 0.01]} material={materials.jacketCollar}>
           <boxGeometry args={[0.38, 0.07, 0.17]} />
         </mesh>
       </group>
 
-      {/* === INTERACTIVE 3-POINT DRIVER SEAT BELT (VISIBLE OVER CHEST & BUCKLE!) === */}
+      {/* === INTERACTIVE 3-POINT DRIVER SEAT BELT === */}
       <group name="Driver-Seat-Belt">
         <group ref={beltUpperSegRef}>
           <mesh material={materials.beltWebbing}>
             <boxGeometry args={[0.044, 1.0, 0.008]} />
           </mesh>
-          {/* High-visibility orange motorsport edge trim on seat belt webbing */}
           <mesh position={[0.02, 0, 0.003]} material={materials.beltStitch}>
             <boxGeometry args={[0.005, 1.0, 0.004]} />
           </mesh>
@@ -520,7 +667,6 @@ export const DriverRigModule = forwardRef<DriverRigHandle>(function DriverRigMod
             <boxGeometry args={[0.005, 1.0, 0.004]} />
           </mesh>
         </group>
-        {/* Lap belt section across lower waist/hips */}
         <mesh
           ref={beltLapSegRef}
           position={[0.36, 0.51, 0.32]}
@@ -529,13 +675,12 @@ export const DriverRigModule = forwardRef<DriverRigHandle>(function DriverRigMod
         >
           <boxGeometry args={[0.42, 0.044, 0.01]} />
         </mesh>
-        {/* Chrome Buckle Latch Tongue */}
         <mesh ref={beltTongueRef} position={[0.145, 0.51, 0.25]} material={materials.chrome}>
           <boxGeometry args={[0.046, 0.056, 0.014]} />
         </mesh>
       </group>
 
-      {/* === LEFT ARM (STEERING + GEAR SHIFTING HAND) === */}
+      {/* === LEFT ARM (STEERING + GEAR SHIFT + HANDBRAKE + SEATBELT) === */}
       <group ref={leftUpperArmRef}>
         <mesh material={materials.shirtOlive} castShadow>
           <cylinderGeometry args={[0.041, 0.046, 0.96, 10]} />
@@ -553,7 +698,7 @@ export const DriverRigModule = forwardRef<DriverRigHandle>(function DriverRigMod
         <GloveHandMesh side={-1} materials={materials} />
       </group>
 
-      {/* === RIGHT ARM (STEERING HAND) === */}
+      {/* === RIGHT ARM (STEERING + PHYSICAL 3D SMARTPHONE + STALK + WINDOW SWITCH) === */}
       <group ref={rightUpperArmRef}>
         <mesh material={materials.shirtOlive} castShadow>
           <cylinderGeometry args={[0.041, 0.046, 0.96, 10]} />
@@ -569,6 +714,15 @@ export const DriverRigModule = forwardRef<DriverRigHandle>(function DriverRigMod
       </group>
       <group ref={rightHandRef}>
         <GloveHandMesh side={1} materials={materials} />
+        {/* Physical 3D Smartphone cradled naturally in driver's right hand */}
+        <group
+          ref={phoneMountRef}
+          position={[-0.018, 0.052, 0.064]}
+          rotation={[-0.22, Math.PI, 0.06]}
+          visible={false}
+        >
+          <DriverSmartphone3D />
+        </group>
       </group>
 
       {/* === LEFT LEG & OFF-ROAD BOOT (CLUTCH PEDAL) === */}

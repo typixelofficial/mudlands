@@ -1,4 +1,5 @@
 import type { VehicleCategory } from '../types/game';
+import { getTollTariffForCategory } from '../economy/economyConfig';
 
 export interface WheelSpec {
   id: 'FL' | 'FR' | 'RL' | 'RR';
@@ -416,21 +417,5 @@ export function getVehicleConfigById(vehicleId: string): VehicleConfig {
 }
 
 export function getTollFeeForCategory(category: VehicleCategory): number {
-  switch (category) {
-    case 'jeep_4x4':
-      return 65;
-    case 'pickup_truck':
-      return 85;
-    case 'tractor':
-      return 95;
-    case 'flatbed_truck':
-    case 'recovery_truck':
-      return 135;
-    case 'log_truck':
-    case 'cargo_truck':
-    case 'monster_truck':
-      return 180;
-    default:
-      return 65;
-  }
+  return getTollTariffForCategory(category);
 }

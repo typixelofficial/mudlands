@@ -316,7 +316,8 @@ export const JeepInteriorModule = forwardRef<JeepInteriorHandle>(function JeepIn
         mirrorCharmRef.current.rotation.set(a.charmSwayX, 0, a.charmSwayZ);
       }
 
-      // 7. Synchronize articulated 3D Driver Arms, Hands, Seat Belt & Pedal Boots
+      // 7. Synchronize articulated 3D Driver Arms, Hands, Physical 3D Smartphone, Seat Belt & Pedal Boots
+      const liveStore = useGameStore.getState();
       driverRigRef.current?.sync({
         steeringWheelRad: wheelRad,
         gearKnobPos: _gearKnobWorld,
@@ -325,7 +326,14 @@ export const JeepInteriorModule = forwardRef<JeepInteriorHandle>(function JeepIn
         clutch: telemetry.clutch,
         brake: telemetry.brake,
         accel: accelInput,
+        handbrake: telemetry.handbrake,
         seatBeltOn,
+        speedKmh: telemetry.speedKmh,
+        phoneState: liveStore.phoneState,
+        phoneMode: liveStore.phoneMode,
+        hasNearbyQr: Boolean(liveStore.detectedQrBoard || liveStore.nearbyToll),
+        driverHandAction: liveStore.driverHandAction,
+        onPhoneTransitionComplete: (nextState) => liveStore.setPhoneState(nextState),
         dt,
       });
 

@@ -14,6 +14,11 @@ import type {
   ReleasePlatform,
   SiteConfig,
 } from './src/types/platform';
+import {
+  cloneEconomyConfig,
+  DEFAULT_ECONOMY_CONFIG,
+  sanitizeEconomyConfig,
+} from './src/economy/economyConfig';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -136,6 +141,7 @@ function createDefaultSiteConfig(): SiteConfig {
       stripeConfigured: Boolean(process.env.STRIPE_SECRET_KEY),
       googlePlayConfigured: Boolean(process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON),
     },
+    economy: cloneEconomyConfig(DEFAULT_ECONOMY_CONFIG),
     updatedAt: Date.now(),
   };
 }
@@ -215,6 +221,7 @@ function loadStore(): PersistedServerStore {
             stripeConfigured: Boolean(process.env.STRIPE_SECRET_KEY),
             googlePlayConfigured: Boolean(process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON),
           },
+          economy: sanitizeEconomyConfig(parsed.siteConfig?.economy),
         },
         releases: Array.isArray(parsed.releases) ? parsed.releases : fallback.releases,
         analytics: {
@@ -524,12 +531,20 @@ async function startServer() {
   app.get('/api/site-config', (_req, res) => {
     res.json({
       ...store.siteConfig,
+      economy: sanitizeEconomyConfig(store.siteConfig.economy),
       monetization: {
         ...store.siteConfig.monetization,
         adMobUnitIdConfigured: Boolean(process.env.ADMOB_ANDROID_APP_ID),
         stripeConfigured: Boolean(process.env.STRIPE_SECRET_KEY),
         googlePlayConfigured: Boolean(process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON),
       },
+    });
+  });
+
+  app.get('/api/economy', (_req, res) => {
+    res.json({
+      economy: sanitizeEconomyConfig(store.siteConfig.economy),
+      updatedAt: store.siteConfig.updatedAt,
     });
   });
 
@@ -1063,6 +1078,36 @@ async function startServer() {
     res.json({
       analytics: store.analytics,
       transactionCount: store.transactions.length,
+    });
+  });
+
+  // -------- ADMIN ECONOMY BALANCING CONFIGURATION --------
+
+  app.put('/api/admin/economy', requireAdmin, (req, res) => {
+    const sanitized = sanitizeEconomyConfig(req.body);
+    store.siteConfig = {
+      ...store.siteConfig,
+      economy: sanitized,
+      updatedAt: Date.now(),
+    };
+    persistStore();
+    res.json({
+      economy: sanitized,
+      updatedAt: store.siteConfig.updatedAt,
+    });
+  });
+
+  app.post('/api/admin/economy/reset', requireAdmin, (_req, res) => {
+    const resetCfg = cloneEconomyConfig(DEFAULT_ECONOMY_CONFIG);
+    store.siteConfig = {
+      ...store.siteConfig,
+      economy: resetCfg,
+      updatedAt: Date.now(),
+    };
+    persistStore();
+    res.json({
+      economy: resetCfg,
+      updatedAt: store.siteConfig.updatedAt,
     });
   });
 

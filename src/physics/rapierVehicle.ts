@@ -198,6 +198,10 @@ export class RapierVehicleSimulation {
         fuelLiters: config.fuelCapacityLiters,
         fuelCapacityLiters: config.fuelCapacityLiters,
         fuelLeakRateLps: 0,
+        fuelBurnLph: 0,
+        kmPerLiter: 11.2,
+        lPer100Km: 8.9,
+        estimatedRangeKm: Math.round(config.fuelCapacityLiters * 11.2),
         engineTempC: 76,
         coolantTempC: 72,
         oilTempC: 74,
@@ -1330,6 +1334,10 @@ export class RapierVehicleSimulation {
     tel.fuelLiters = Math.round(this.drivetrain.fuelLiters * 10) / 10;
     tel.fuelCapacityLiters = this.config.fuelCapacityLiters;
     tel.fuelLeakRateLps = this.lastFuelLeakRateLps;
+    tel.fuelBurnLph = Math.round(this.drivetrain.fuelBurnLph * 10) / 10;
+    tel.kmPerLiter = Math.round(this.drivetrain.kmPerLiter * 10) / 10;
+    tel.lPer100Km = this.drivetrain.lPer100Km;
+    tel.estimatedRangeKm = this.drivetrain.estimatedRangeKm;
     tel.engineTempC = this.drivetrain.engineTempC;
     tel.coolantTempC = this.drivetrain.coolantTempC;
     tel.oilTempC = this.drivetrain.oilTempC;

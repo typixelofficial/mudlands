@@ -1,4 +1,5 @@
 import type { SignalLightColor } from '../types/game';
+import { getActiveEconomyConfig } from '../economy/economyConfig';
 
 export interface TrafficSignalIntersection {
   id: string;
@@ -245,7 +246,10 @@ export function checkPlayerTrafficSignal(
 
     if (crossedIntoBox && activeLight === 'red') {
       cooldownMap.set(sig.id, nowSec);
-      violationSignal = sig;
+      violationSignal = {
+        ...sig,
+        fineInr: getActiveEconomyConfig().trafficFineInr,
+      };
     }
   }
 
@@ -275,6 +279,9 @@ export interface NpcVehicleState {
   maxSpeedMs: number;
   braking: boolean;
   stoppedAtSignal: boolean;
+  stoppedAtToll: boolean;
+  tollWaitTimer: number;
+  tollClearCooldown: number;
 }
 
 const NPC_ROUTE_NH_EASTBOUND: ReadonlyArray<readonly [number, number]> = [
@@ -362,6 +369,9 @@ export class NpcTrafficController {
       maxSpeedMs,
       braking: false,
       stoppedAtSignal: false,
+      stoppedAtToll: false,
+      tollWaitTimer: 0,
+      tollClearCooldown: 0,
     };
   }
 
@@ -438,12 +448,29 @@ export class NpcTrafficController {
         }
       }
 
-      // 4. Slow slightly when approaching NH-66 toll booths (x = -112 or x = 84)
-      if (Math.abs(v.z - 68) < 5) {
-        const distWestToll = Math.abs(v.x + 112);
-        const distEastToll = Math.abs(v.x - 84);
-        if (distWestToll < 14 || distEastToll < 14) {
-          targetSpeed = Math.min(targetSpeed, 4.5);
+      // 4. Genuine toll-lane stopping & queuing at NH-66 toll booths (x = -112 & x = 84)
+      let stoppedForToll = false;
+      v.tollClearCooldown = Math.max(0, v.tollClearCooldown - safeDt);
+      if (Math.abs(v.z - 68) < 5.2) {
+        const tollXs = [-112, 84];
+        for (const tollX of tollXs) {
+          // Stop line is 3.8m ahead of toll booth center along travel direction
+          const stopX = tollX - Math.sign(dirX || 1) * 3.8;
+          const distToStop = (stopX - v.x) * Math.sign(dirX || 1);
+          if (v.tollClearCooldown <= 0 && distToStop > -1.2 && distToStop < 16) {
+            if (distToStop < 2.2) {
+              v.tollWaitTimer += safeDt;
+              if (v.tollWaitTimer < 3.4) {
+                mustStop = true;
+                stoppedForToll = true;
+              } else {
+                v.tollWaitTimer = 0;
+                v.tollClearCooldown = 12;
+              }
+            } else {
+              targetSpeed = Math.min(targetSpeed, Math.max(2.2, (distToStop / 16) * v.maxSpeedMs));
+            }
+          }
         }
       }
 
@@ -456,6 +483,7 @@ export class NpcTrafficController {
         v.braking = false;
       }
       v.stoppedAtSignal = stoppedForSignal && v.speedMs < 0.35;
+      v.stoppedAtToll = stoppedForToll && v.speedMs < 0.35;
 
       // Advance along polyline
       const advance = v.speedMs * safeDt;

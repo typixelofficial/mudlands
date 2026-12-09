@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import { WindshieldSystem, type WindshieldHandle } from './WindshieldSystem';
 import type { VehicleConfig } from '../../physics/vehicleConfig';
+import { useGameStore } from '../../store/useGameStore';
 
 interface VehicleExteriorAssemblyProps {
   vehicleCfg: VehicleConfig;
@@ -69,6 +70,8 @@ export function VehicleExteriorAssembly({
   const cat = vehicleCfg.category;
   const beaconLeftMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const beaconRightMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const leftWindowRef = useRef<THREE.Group>(null);
+  const rightWindowRef = useRef<THREE.Group>(null);
 
   const isHeavyTruck =
     cat === 'flatbed_truck' ||
@@ -225,8 +228,18 @@ export function VehicleExteriorAssembly({
     };
   }, [tractorFenderGeo, pickupBonnetGeo, mats]);
 
-  // Animate emergency strobe beacons on Ghats Recovery Truck
+  // Animate emergency strobe beacons on Ghats Recovery Truck + animated cab side windows
   useFrame(({ clock }) => {
+    const { leftWindowOpen, rightWindowOpen } = useGameStore.getState();
+    const baseY = isHeavyTruck ? 1.0 : 0.99;
+    const travel = isHeavyTruck ? 0.46 : 0.44;
+    if (leftWindowRef.current) {
+      leftWindowRef.current.position.y = baseY - leftWindowOpen * travel;
+    }
+    if (rightWindowRef.current) {
+      rightWindowRef.current.position.y = baseY - rightWindowOpen * travel;
+    }
+
     if (cat !== 'recovery_truck') return;
     const t = clock.getElapsedTime() * 12;
     if (beaconLeftMatRef.current) {
@@ -355,10 +368,18 @@ export function VehicleExteriorAssembly({
               <mesh position={[side * 0.78, 1.0, 0.62]} material={mats.bodyPaint} castShadow>
                 <boxGeometry args={[0.11, 0.68, 0.14]} />
               </mesh>
-              {/* Side window glass */}
-              <mesh position={[side * 0.79, 0.99, 0.06]} material={mats.sideGlass} renderOrder={3}>
-                <boxGeometry args={[0.018, 0.48, 0.92]} />
-              </mesh>
+              {/* Animated Side Window Glass */}
+              <group
+                ref={side < 0 ? leftWindowRef : rightWindowRef}
+                position={[side * 0.79, 0.99, 0.06]}
+              >
+                <mesh material={mats.sideGlass} renderOrder={3}>
+                  <boxGeometry args={[0.018, 0.48, 0.92]} />
+                </mesh>
+                <mesh position={[0, 0.242, 0]} material={mats.chrome}>
+                  <boxGeometry args={[0.022, 0.01, 0.92]} />
+                </mesh>
+              </group>
               {/* Heavy Flared Wheel Arches (Front & Rear) */}
               {[-1.38, 1.42].map((wz, wi) => (
                 <group key={`pk-arch-${wi}`}>
@@ -717,10 +738,18 @@ export function VehicleExteriorAssembly({
               <mesh position={[side * 0.84, 1.04, 0.6]} material={mats.bodyPaint} castShadow>
                 <boxGeometry args={[0.14, 0.72, 0.18]} />
               </mesh>
-              {/* Commercial Side Door Glass */}
-              <mesh position={[side * 0.85, 1.0, 0.06]} material={mats.sideGlass} renderOrder={3}>
-                <boxGeometry args={[0.02, 0.52, 0.96]} />
-              </mesh>
+              {/* Animated Commercial Side Door Glass */}
+              <group
+                ref={side < 0 ? leftWindowRef : rightWindowRef}
+                position={[side * 0.85, 1.0, 0.06]}
+              >
+                <mesh material={mats.sideGlass} renderOrder={3}>
+                  <boxGeometry args={[0.02, 0.52, 0.96]} />
+                </mesh>
+                <mesh position={[0, 0.262, 0]} material={mats.chrome}>
+                  <boxGeometry args={[0.024, 0.01, 0.96]} />
+                </mesh>
+              </group>
               {/* Wide Front Fender Arch Flare */}
               <mesh position={[side * 0.95, 0.5, vehicleCfg.wheels[0].anchor[2]]} material={mats.mattePlastic} castShadow>
                 <boxGeometry args={[0.16, 0.1, 1.06]} />

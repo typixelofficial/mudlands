@@ -41,6 +41,17 @@ function MudlandsGameShell({ onNavigate }: { onNavigate: (path: string) => void 
     let active = true;
     const sessionStartMs = Date.now();
 
+    fetch('/api/economy')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data?.economy) {
+          useGameStore.getState().setEconomyConfig(data.economy);
+        }
+      })
+      .catch(() => {
+        // Offline or local mode keeps balanced defaults
+      });
+
     loadPlayerState().then((saved) => {
       if (!active) return;
       useGameStore.getState().hydrateFromStorage({
@@ -198,6 +209,7 @@ function MudlandsGameShell({ onNavigate }: { onNavigate: (path: string) => void 
           break;
         case 'KeyU':
           store.toggleSeatBelt();
+          soundEngine.playSeatbeltClick();
           break;
         case 'KeyV':
           store.cycleWiperMode();
@@ -244,11 +256,20 @@ function MudlandsGameShell({ onNavigate }: { onNavigate: (path: string) => void 
           break;
         case 'Enter':
           if (store.nearbyToll && !store.nearbyToll.barrierOpen) {
-            store.openPanel('phone');
+            store.openDriverPhone('qr_scanner');
           } else if (store.nearAtmZone) {
-            store.openPanel('phone');
+            store.openDriverPhone('home');
           } else if (store.serviceZoneHint !== 'none') {
             store.openPanel('service');
+          }
+          break;
+        case 'Semicolon':
+          if (store.activePanel === 'phone') {
+            store.closeDriverPhone();
+          } else {
+            store.openDriverPhone(
+              store.nearbyToll && !store.nearbyToll.barrierOpen ? 'qr_scanner' : 'home'
+            );
           }
           break;
         case 'KeyR':
@@ -265,10 +286,18 @@ function MudlandsGameShell({ onNavigate }: { onNavigate: (path: string) => void 
           store.toggleTransmissionMode();
           break;
         case 'BracketLeft':
-          store.adjustChaseZoom(-1.0);
+          if (e.shiftKey) {
+            store.adjustChaseZoom(-1.0);
+          } else {
+            store.toggleLeftWindow();
+          }
           break;
         case 'BracketRight':
-          store.adjustChaseZoom(1.0);
+          if (e.shiftKey) {
+            store.adjustChaseZoom(1.0);
+          } else {
+            store.toggleRightWindow();
+          }
           break;
         case 'F2':
           e.preventDefault();
@@ -280,7 +309,9 @@ function MudlandsGameShell({ onNavigate }: { onNavigate: (path: string) => void 
           }
           break;
         case 'Escape':
-          if (store.activePanel !== 'none' || store.musicPanelOpen) {
+          if (store.activePanel === 'phone') {
+            store.closeDriverPhone();
+          } else if (store.activePanel !== 'none' || store.musicPanelOpen) {
             store.closePanels();
           } else {
             store.togglePaused();

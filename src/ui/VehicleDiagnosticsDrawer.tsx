@@ -8,7 +8,11 @@ import {
 } from 'lucide-react';
 import { useGameStore } from '../store/useGameStore';
 import { soundEngine } from '../audio/soundEngine';
-import { buildRepairQuote, FUEL_PRICE_PER_LITER_INR } from '../physics/damageAndRollover';
+import {
+  buildBalancedRepairQuote,
+  calculateFuelPurchaseCost,
+} from '../economy/economyConfig';
+import { getVehicleConfigById } from '../physics/vehicleConfig';
 
 function HealthBar({
   label,
@@ -47,16 +51,22 @@ export function VehicleDiagnosticsDrawer() {
   const tyrePressureTargetPsi = useGameStore((s) => s.tyrePressureTargetPsi);
   const setTyrePressureTargetPsi = useGameStore((s) => s.setTyrePressureTargetPsi);
   const triggerHardResetToVillage = useGameStore((s) => s.triggerHardResetToVillage);
+  const activeVehicleId = useGameStore((s) => s.activeVehicleId);
+  const economyConfig = useGameStore((s) => s.economyConfig);
   const moneyInr = useGameStore((s) => s.moneyInr);
   const purchaseOneClickService = useGameStore((s) => s.purchaseOneClickService);
 
   if (activePanel !== 'diagnostics') return null;
 
   const { components, warnings } = telemetry;
-  const repairQuote = buildRepairQuote(components);
+  const vehicleCfg = getVehicleConfigById(activeVehicleId);
+  const repairQuote = buildBalancedRepairQuote(components, vehicleCfg.category, economyConfig);
   const missingFuelL = Math.max(0, telemetry.fuelCapacityLiters - telemetry.fuelLiters);
-  const serviceTotalCost =
-    repairQuote.totalCostInr + (missingFuelL >= 1 ? Math.ceil(missingFuelL * FUEL_PRICE_PER_LITER_INR) : 0);
+  const missingFuelCost =
+    missingFuelL >= 1
+      ? calculateFuelPurchaseCost(missingFuelL, telemetry.fuelCapacityLiters, economyConfig)
+      : 0;
+  const serviceTotalCost = repairQuote.totalCostInr + missingFuelCost;
   const needsService =
     serviceTotalCost > 0 || telemetry.damagePct >= 5 || telemetry.isOverheating || telemetry.engineStatus === 'stalled' || telemetry.engineStatus === 'no_fuel';
 
@@ -95,19 +105,19 @@ export function VehicleDiagnosticsDrawer() {
                 Instant 1-Click Service
               </p>
               <p className="text-[11px] text-zinc-300">
-                Repairs all wear ({Math.round(telemetry.damagePct)}%), tyres & fills diesel.
+                {repairQuote.severityLabel} ({Math.round(telemetry.damagePct)}%) · Repair ₹{repairQuote.totalCostInr} + Fuel ₹{missingFuelCost}
               </p>
             </div>
             <button
               type="button"
               onClick={() => {
                 soundEngine.unlock();
-                purchaseOneClickService(Math.max(150, serviceTotalCost), true);
+                purchaseOneClickService(Math.max(economyConfig.quickServiceBaseInr, serviceTotalCost), true);
                 closePanels();
               }}
               className="px-3 py-2 rounded bg-orange-500 hover:bg-orange-400 text-zinc-950 font-display text-xs font-bold tracking-wider whitespace-nowrap transition-colors"
             >
-              Service · ₹{Math.min(moneyInr, Math.max(150, serviceTotalCost)).toLocaleString('en-IN')}
+              Service · ₹{Math.min(moneyInr, Math.max(economyConfig.quickServiceBaseInr, serviceTotalCost)).toLocaleString('en-IN')}
             </button>
           </div>
         )}
@@ -143,6 +153,28 @@ export function VehicleDiagnosticsDrawer() {
             </p>
             <p className="text-[10px] font-mono text-zinc-400">
               Oil {Math.round(telemetry.oilTempC)}°C · {telemetry.oilPressureBar.toFixed(1)} bar
+            </p>
+          </div>
+        </div>
+
+        {/* Live Fuel Economy & Range Card */}
+        <div className="p-2.5 rounded bg-[#0c0e11] border border-white/8 grid grid-cols-3 gap-2 text-[11px] font-mono tabular-nums">
+          <div>
+            <p className="text-[9px] text-zinc-400 uppercase">Fuel Economy</p>
+            <p className="font-bold text-emerald-300 mt-0.5">
+              {telemetry.kmPerLiter > 0.1 ? `${telemetry.kmPerLiter.toFixed(1)} km/L` : `${telemetry.fuelBurnLph.toFixed(1)} L/h`}
+            </p>
+          </div>
+          <div>
+            <p className="text-[9px] text-zinc-400 uppercase">Consumption</p>
+            <p className="font-bold text-sky-300 mt-0.5">
+              {telemetry.lPer100Km > 0.1 ? `${telemetry.lPer100Km.toFixed(1)} L/100` : `${telemetry.fuelLiters.toFixed(0)}/${telemetry.fuelCapacityLiters}L`}
+            </p>
+          </div>
+          <div>
+            <p className="text-[9px] text-zinc-400 uppercase">Est. Range</p>
+            <p className="font-bold text-amber-300 mt-0.5">
+              ~{Math.round(telemetry.estimatedRangeKm)} km
             </p>
           </div>
         </div>

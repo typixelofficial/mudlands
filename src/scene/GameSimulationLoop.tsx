@@ -15,7 +15,7 @@ import {
   checkPlayerTrafficSignal,
   evaluateAllTrafficSignals,
 } from '../world/trafficSystem';
-import { evaluateTollPlazaProximity } from '../world/tollSystem';
+import { evaluateTollPlazaProximity, evaluateTollQrDetection } from '../world/tollSystem';
 import { getMissionById } from '../world/missions';
 import { JeepModel, type JeepModelHandle } from './JeepModel';
 import { TireTrackSystem, type TireTrackHandle } from './TireTrackSystem';
@@ -136,6 +136,8 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
   const hornActive = useGameStore((s) => s.hornActive);
   const hornId = useGameStore((s) => s.customization.hornId);
   const fpsAccumRef = useRef(0);
+  const winAnimRef = useRef({ left: 0, right: 0, prevLeftTarget: 0, prevRightTarget: 0 });
+  const qrScanRef = useRef({ progress: 0, chirpedBoardKey: '' });
 
   // Sync physical Rapier3D toll barrier colliders whenever a toll is paid or auto-closed
   useEffect(() => {
@@ -736,6 +738,23 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
       frame.telemetry.engineStatus === 'starting';
     const inCockpit = state.cameraMode === 'cockpit';
 
+    // 5B. Step realistic electric power-window glass animation (~1.05s travel) + motor SFX
+    const wa = winAnimRef.current;
+    if (state.leftWindowTarget !== wa.prevLeftTarget) {
+      wa.prevLeftTarget = state.leftWindowTarget;
+      soundEngine.playWindowMotor(state.leftWindowTarget > 0.5);
+    }
+    if (state.rightWindowTarget !== wa.prevRightTarget) {
+      wa.prevRightTarget = state.rightWindowTarget;
+      soundEngine.playWindowMotor(state.rightWindowTarget > 0.5);
+    }
+    const winStep = dt * 0.95;
+    if (wa.left < state.leftWindowTarget) wa.left = Math.min(state.leftWindowTarget, wa.left + winStep);
+    else if (wa.left > state.leftWindowTarget) wa.left = Math.max(state.leftWindowTarget, wa.left - winStep);
+    if (wa.right < state.rightWindowTarget) wa.right = Math.min(state.rightWindowTarget, wa.right + winStep);
+    else if (wa.right > state.rightWindowTarget) wa.right = Math.max(state.rightWindowTarget, wa.right - winStep);
+    state.setWindowPositions(wa.left, wa.right);
+
     soundEngine.update({
       rpm: frame.telemetry.rpm,
       maxRpm: frame.telemetry.maxRpm,
@@ -749,6 +768,7 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
       inCockpit,
       wiperSpeed: jeepOut.wiperSpeed,
       waterDepthM: frame.telemetry.waterDepthM,
+      windowOpenFactor: Math.max(wa.left, wa.right),
     });
 
     cabinMusicPlayer.syncState({
@@ -826,6 +846,45 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
         state.setTollBarrierOpen(closePlazaId, false);
         simRef.current?.setTollBarrierOpen(closePlazaId, false);
       }
+
+      // Phase 15: Physical 3D Toll QR Board Detection & Safe Driving Mode Scanner Progress
+      const detectedQr = evaluateTollQrDetection({
+        playerPos: [px, frame.position.y, pz],
+        playerForward: [_forward.x, _forward.y, _forward.z],
+        playerRight: [_right.x, _right.y, _right.z],
+        speedKmh: frame.telemetry.speedKmh,
+        rightWindowOpen: wa.right,
+        vehicleCategory: vehicleCfg.category,
+        barrierOpenMap: state.tollBarriersOpen,
+        paidReceipts: state.paidTollPassReceipts,
+      });
+
+      const qrSt = qrScanRef.current;
+      const phoneScannerActive =
+        state.phoneState === 'active' && state.phoneMode === 'qr_scanner';
+      const safeBlocked = phoneScannerActive && frame.telemetry.speedKmh > 8.5;
+
+      if (
+        phoneScannerActive &&
+        !safeBlocked &&
+        detectedQr &&
+        detectedQr.windowOpenEnough &&
+        detectedQr.vehicleStopped &&
+        !detectedQr.alreadyPaid
+      ) {
+        // Real proximity + alignment scan rate (~1.1s clean lock-on)
+        const scanRate = 75 + detectedQr.alignmentScore * 40;
+        qrSt.progress = Math.min(100, qrSt.progress + scanRate * 0.05);
+        const key = `${detectedQr.plazaId}:${detectedQr.qrCode}`;
+        if (qrSt.progress >= 100 && qrSt.chirpedBoardKey !== key) {
+          qrSt.chirpedBoardKey = key;
+          soundEngine.playQrScanChirp();
+        }
+      } else if (!detectedQr || !phoneScannerActive || safeBlocked) {
+        qrSt.progress = Math.max(0, qrSt.progress - 120 * 0.05);
+        if (!detectedQr) qrSt.chirpedBoardKey = '';
+      }
+      state.setQrScanState(detectedQr, Math.round(qrSt.progress), safeBlocked);
 
       // Kerala Grameen ATM proximity detection
       const nearAtm = Math.hypot(px - ATM_LOCATION.x, pz - ATM_LOCATION.z) <= ATM_LOCATION.radius;
