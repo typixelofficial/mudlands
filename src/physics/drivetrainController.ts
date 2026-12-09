@@ -119,6 +119,17 @@ export class DrivetrainController {
     this.oilTempC = Math.min(this.oilTempC, 76);
     this.overheatStallLatched = false;
     this.manualStallLatched = false;
+    if (this.gear === 0) {
+      this.gear = 1;
+      this.shiftFromGear = 1;
+      this.shiftTargetGear = 1;
+      this.isShifting = false;
+      this.shiftProgress = 1;
+    }
+    if (this.fuelLiters > 0.05) {
+      this.engineStatus = 'idle';
+      this.rpm = Math.max(this.rpm, this.config.idleRpm);
+    }
   }
 
   getFuelPct(): number {
@@ -278,7 +289,7 @@ export class DrivetrainController {
 
     // 4. Explicit Gear Commands (Keyboard / Gamepad / Touch work in BOTH Auto and Manual)
     let manualCommandIssued = false;
-    if (input.directGear !== null) {
+    if (typeof input.directGear === 'number') {
       manualCommandIssued = this.beginShift(input.directGear, forwardSpeedMs, transmissionHealth);
     } else if (input.shiftUp) {
       const base = this.isShifting ? this.shiftTargetGear : this.gear;
@@ -334,11 +345,12 @@ export class DrivetrainController {
         this.beginShift(1, forwardSpeedMs, transmissionHealth);
       }
 
-      // Automatic upshift / downshift through the real physical shift delay
+      // Automatic upshift / downshift scaled to each vehicle's engine RPM band
       if (this.gear >= 1 && !this.isShifting && this.shiftCooldown <= 0 && engineCanDeliver) {
-        const upshiftRpm = drivetrain === '4L' ? 3750 : 3920;
-        const downshiftRpm = drivetrain === '4L' ? 1480 : 1580;
-        if (this.rpm > upshiftRpm && this.gear < 5 && driveThrottle > 0.25) {
+        const rpmSpan = Math.max(1200, this.config.redlineRpm - this.config.idleRpm);
+        const upshiftRpm = this.config.idleRpm + rpmSpan * (drivetrain === '4L' ? 0.72 : 0.78);
+        const downshiftRpm = this.config.idleRpm + rpmSpan * (drivetrain === '4L' ? 0.18 : 0.22);
+        if (this.rpm > upshiftRpm && this.gear < 5 && driveThrottle > 0.22) {
           this.beginShift(this.gear + 1, forwardSpeedMs, transmissionHealth);
         } else if (this.rpm < downshiftRpm && this.gear > 1) {
           this.beginShift(this.gear - 1, forwardSpeedMs, transmissionHealth);

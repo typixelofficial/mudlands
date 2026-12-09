@@ -26,9 +26,13 @@ import type { GraphicsQuality } from '../types/game';
 
 interface PauseAndSettingsModalProps {
   onNavigateHome?: () => void;
+  onNavigateGarage?: () => void;
 }
 
-export function PauseAndSettingsModal({ onNavigateHome }: PauseAndSettingsModalProps) {
+export function PauseAndSettingsModal({
+  onNavigateHome,
+  onNavigateGarage,
+}: PauseAndSettingsModalProps) {
   const isPaused = useGameStore((s) => s.isPaused);
   const setPaused = useGameStore((s) => s.setPaused);
   const activePanel = useGameStore((s) => s.activePanel);
@@ -672,12 +676,17 @@ export function PauseAndSettingsModal({ onNavigateHome }: PauseAndSettingsModalP
               type="button"
               onClick={() => {
                 setPaused(false);
-                openPanel('shop');
+                closePanels();
+                if (onNavigateGarage) {
+                  onNavigateGarage();
+                } else {
+                  openPanel('shop');
+                }
               }}
               className="w-full py-2.5 px-4 rounded bg-[#181c24] hover:bg-[#1e242e] border border-white/10 text-zinc-100 font-display text-xs font-bold tracking-wider flex items-center justify-center gap-2 transition-colors"
             >
               <Palette className="w-4 h-4 text-orange-400" />
-              <span>COSMETIC CUSTOMIZATION SHOP</span>
+              <span>EXIT TO GARAGE &amp; SHOP (BUY VEHICLES &amp; ITEMS)</span>
             </button>
 
             <button

@@ -344,7 +344,19 @@ export class RapierVehicleSimulation {
       props.fuelStation.z,
       0.85,
       1.2,
-      2.6,
+      2.65,
+      props.fuelStation.yaw
+    );
+    // Attendant office booth behind Bay 2 (leaves both drive-through fuel lanes wide open)
+    const fq = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), props.fuelStation.yaw);
+    const officeOffset = new THREE.Vector3(-5.8, 1.5, -1.6).applyQuaternion(fq);
+    addBoxCollider(
+      props.fuelStation.x + officeOffset.x,
+      props.fuelStation.y + officeOffset.y,
+      props.fuelStation.z + officeOffset.z,
+      1.7,
+      1.5,
+      2.1,
       props.fuelStation.yaw
     );
     const gq = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), props.repairGarage.yaw);
@@ -664,21 +676,36 @@ export class RapierVehicleSimulation {
     this.mudSplashLevel = 0;
   }
 
-  refuelAndRepair(): void {
-    this.drivetrain.refuelFull();
-    this.drivetrain.coolDownEngine();
+  public fullServiceWithFuel(refuelToFull = true): void {
     this.damageAndRollover.repairFull(this.tyrePressureTargetPsi);
+    this.drivetrain.coolDownEngine();
+    if (refuelToFull) {
+      this.drivetrain.refuelFull();
+    } else if (this.drivetrain.fuelLiters < this.config.fuelCapacityLiters * 0.35) {
+      this.drivetrain.setFuelLiters(this.config.fuelCapacityLiters * 0.4);
+    }
     this.mudSplashLevel = 0;
+    if (this.damageAndRollover.isFlipped) {
+      this.recover(false);
+    } else if (this.chassisBody) {
+      this.chassisBody.wakeUp();
+    }
+  }
+
+  refuelAndRepair(): void {
+    this.fullServiceWithFuel(true);
   }
 
   refuelOnly(): void {
     this.drivetrain.refuelFull();
+    this.chassisBody?.wakeUp();
   }
 
   repairOnly(): void {
     this.damageAndRollover.repairFull(this.tyrePressureTargetPsi);
     this.drivetrain.coolDownEngine();
     this.mudSplashLevel = 0;
+    this.chassisBody?.wakeUp();
   }
 
   step(

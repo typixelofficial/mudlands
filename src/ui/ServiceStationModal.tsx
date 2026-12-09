@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -28,14 +28,79 @@ export function ServiceStationModal() {
   const moneyInr = useGameStore((s) => s.moneyInr);
   const purchaseFuel = useGameStore((s) => s.purchaseFuel);
   const purchaseRepair = useGameStore((s) => s.purchaseRepair);
+  const purchaseOneClickService = useGameStore((s) => s.purchaseOneClickService);
   const requestFreeWash = useGameStore((s) => s.requestFreeWash);
+
+  const [isPumping, setIsPumping] = useState(false);
+  const [sessionLiters, setSessionLiters] = useState(0);
+  const [sessionRupees, setSessionRupees] = useState(0);
+  const pumpTimerRef = useRef<number | null>(null);
 
   const quote = useMemo(() => buildRepairQuote(telemetry.components), [telemetry.components]);
 
-  if (activePanel !== 'service') return null;
-
   const missingLiters = Math.max(0, telemetry.fuelCapacityLiters - telemetry.fuelLiters);
   const fullRefuelCost = Math.ceil(missingLiters * FUEL_PRICE_PER_LITER_INR);
+  const oneClickTotalCost = Math.max(
+    quote.totalCostInr + (missingLiters >= 1 ? fullRefuelCost : 0),
+    telemetry.damagePct > 4 || telemetry.isOverheating || missingLiters >= 1 ? 150 : 0
+  );
+
+  // Stop live fuel pumping if modal closes, tank fills, or wallet runs out
+  useEffect(() => {
+    if (activePanel !== 'service') {
+      setIsPumping(false);
+      setSessionLiters(0);
+      setSessionRupees(0);
+      if (pumpTimerRef.current) {
+        window.clearInterval(pumpTimerRef.current);
+        pumpTimerRef.current = null;
+      }
+    }
+  }, [activePanel]);
+
+  useEffect(() => {
+    if (!isPumping || activePanel !== 'service') {
+      if (pumpTimerRef.current) {
+        window.clearInterval(pumpTimerRef.current);
+        pumpTimerRef.current = null;
+      }
+      return;
+    }
+
+    const tickPump = () => {
+      const st = useGameStore.getState();
+      const missing = Math.max(0, st.telemetry.fuelCapacityLiters - st.telemetry.fuelLiters);
+      if (missing < 0.2) {
+        setIsPumping(false);
+        return;
+      }
+      const stepLiters = Math.min(1.5, missing);
+      const stepCost = Math.ceil(stepLiters * FUEL_PRICE_PER_LITER_INR);
+      if (st.moneyInr < stepCost) {
+        setIsPumping(false);
+        return;
+      }
+      const ok = st.purchaseFuel(stepLiters, stepCost);
+      if (ok) {
+        setSessionLiters((prev) => prev + stepLiters);
+        setSessionRupees((prev) => prev + stepCost);
+      } else {
+        setIsPumping(false);
+      }
+    };
+
+    tickPump();
+    pumpTimerRef.current = window.setInterval(tickPump, 180);
+    return () => {
+      if (pumpTimerRef.current) {
+        window.clearInterval(pumpTimerRef.current);
+        pumpTimerRef.current = null;
+      }
+    };
+  }, [isPumping, activePanel]);
+
+  if (activePanel !== 'service') return null;
+
   const maxAffordableLiters = Math.min(
     missingLiters,
     Math.floor(moneyInr / FUEL_PRICE_PER_LITER_INR)
@@ -47,7 +112,10 @@ export function ServiceStationModal() {
     const cost = Math.ceil(clampedLiters * FUEL_PRICE_PER_LITER_INR);
     if (moneyInr < cost) return;
     soundEngine.unlock();
-    purchaseFuel(clampedLiters, cost);
+    if (purchaseFuel(clampedLiters, cost)) {
+      setSessionLiters((prev) => prev + clampedLiters);
+      setSessionRupees((prev) => prev + cost);
+    }
   };
 
   const handleRepairItem = (item: RepairLineItem) => {
@@ -56,10 +124,10 @@ export function ServiceStationModal() {
     purchaseRepair(item.key, item.costInr);
   };
 
-  const handleRepairAll = () => {
-    if (quote.totalCostInr <= 0 || moneyInr < quote.totalCostInr) return;
+  const handleOneClickFullService = () => {
     soundEngine.unlock();
-    purchaseRepair('all', quote.totalCostInr);
+    purchaseOneClickService(oneClickTotalCost, true);
+    closePanels();
   };
 
   const categories: Array<{ id: RepairLineItem['category']; title: string }> = [
@@ -69,29 +137,34 @@ export function ServiceStationModal() {
     { id: 'tyres', title: 'Off-Road Tyres & Puncture Repair' },
   ];
 
+  const isFuelBay = serviceZoneHint === 'fuel';
+  const isRoadside = serviceZoneHint === 'none';
+
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/55 pointer-events-auto">
-      <div className="w-[min(560px,calc(100vw-2rem))] max-h-[calc(100vh-3rem)] flex flex-col bg-[#12151a] border border-white/15 rounded-md text-zinc-100 shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/60 pointer-events-auto">
+      <div className="w-[min(580px,calc(100vw-2rem))] max-h-[calc(100vh-3rem)] flex flex-col bg-[#12151a] border border-white/15 rounded-lg text-zinc-100 shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 bg-[#171b22]">
           <div className="flex items-center gap-2.5 min-w-0">
-            {serviceZoneHint === 'fuel' ? (
-              <Fuel className="w-4 h-4 text-orange-400 shrink-0" />
+            {isFuelBay ? (
+              <Fuel className="w-4.5 h-4.5 text-orange-400 shrink-0" />
             ) : (
-              <Wrench className="w-4 h-4 text-orange-400 shrink-0" />
+              <Wrench className="w-4.5 h-4.5 text-orange-400 shrink-0" />
             )}
             <div className="min-w-0">
               <h2 className="font-display text-sm font-bold tracking-wider text-white truncate">
-                {serviceZoneHint === 'fuel'
-                  ? 'MALABAR FUELS — DIESEL PUMP'
-                  : serviceZoneHint === 'garage'
-                    ? 'GHATS 4x4 REPAIR GARAGE'
-                    : 'SERVICE STATION'}
+                {isFuelBay
+                  ? 'MALABAR FUELS · DIGITAL DIESEL PUMP'
+                  : isRoadside
+                    ? 'KERALA ROADSIDE 1-CLICK SERVICE'
+                    : 'GHATS 4x4 REPAIR GARAGE'}
               </h2>
               <p className="text-[11px] text-zinc-400">
-                {serviceZoneHint === 'fuel'
-                  ? `High-Cetane Off-Road Diesel · ${formatInr(FUEL_PRICE_PER_LITER_INR)} / Liter`
-                  : 'Itemized Mechanical Inspection & Genuine Parts'}
+                {isFuelBay
+                  ? `BS-VI High-Cetane Diesel · ${formatInr(FUEL_PRICE_PER_LITER_INR)} / Litre · Bay 1 & 2`
+                  : isRoadside
+                    ? 'Mobile Mechanic & Emergency Over-Damage Service Anywhere'
+                    : 'Itemized Mechanical Inspection, Tyres & 1-Click Full Service'}
               </p>
             </div>
           </div>
@@ -117,43 +190,91 @@ export function ServiceStationModal() {
 
         {/* Body */}
         <div className="p-4 overflow-y-auto space-y-4">
-          {serviceZoneHint === 'none' ? (
-            <div className="py-8 text-center space-y-2">
-              <AlertTriangle className="w-6 h-6 text-orange-400 mx-auto" />
-              <p className="text-sm font-medium text-white">Vehicle is outside the service bay</p>
-              <p className="text-xs text-zinc-400">
-                Park inside Malabar Fuels or Ghats 4x4 Repair Garage near Village Square to refuel
-                or repair components.
-              </p>
+          {/* Universal 1-Click Full Service Banner whenever damaged, stalled, overheated, or on roadside */}
+          {(isRoadside || telemetry.damagePct >= 10 || telemetry.isOverheating || telemetry.fuelPct < 15) && (
+            <div className="p-3.5 rounded-lg bg-[#191512] border border-orange-500/55 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <p className="font-display text-xs font-bold tracking-wider text-orange-300 uppercase">
+                  One-Click Complete Service & Restart
+                </p>
+                <p className="text-xs text-zinc-300">
+                  Wear {Math.round(telemetry.damagePct)}% · Fuel {telemetry.fuelLiters.toFixed(0)}/{telemetry.fuelCapacityLiters}L · Repairs all damage, tyres, engine & fills tank.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleOneClickFullService}
+                className="px-4 py-2 rounded-lg bg-orange-500 hover:bg-orange-400 text-zinc-950 font-display text-xs font-bold tracking-wider whitespace-nowrap transition-colors"
+              >
+                {oneClickTotalCost > 0
+                  ? moneyInr >= oneClickTotalCost
+                    ? `1-Click Service · ${formatInr(oneClickTotalCost)}`
+                    : `Emergency Service · ${formatInr(moneyInr)}`
+                  : '1-Click Full Service (Free)'}
+              </button>
             </div>
-          ) : serviceZoneHint === 'fuel' ? (
+          )}
+
+          {isFuelBay ? (
             <div className="space-y-4">
-              {/* Tank status */}
-              <div className="p-3.5 rounded bg-[#0c0e11] border border-white/10 space-y-2.5">
-                <div className="flex items-baseline justify-between">
-                  <span className="text-xs text-zinc-400">Diesel Tank Level</span>
-                  <span className="font-mono text-sm font-bold text-white tabular-nums">
-                    {telemetry.fuelLiters.toFixed(1)} / {telemetry.fuelCapacityLiters} L (
-                    {Math.round(telemetry.fuelPct)}%)
+              {/* Realistic Digital Fuel Dispenser Meter Display */}
+              <div className="p-4 rounded-lg bg-[#090c10] border border-white/15 space-y-3 shadow-inner">
+                <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                  <span className="font-display text-[11px] font-bold tracking-widest text-orange-400 uppercase">
+                    Malabar Fuels · Dispenser #01
+                  </span>
+                  <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
+                    RATE ₹{FUEL_PRICE_PER_LITER_INR}.00 / L
                   </span>
                 </div>
-                <div className="h-2.5 w-full bg-[#181c22] border border-white/10 overflow-hidden">
-                  <div
-                    className="h-full transition-all duration-200"
-                    style={{
-                      width: `${Math.min(100, Math.max(0, telemetry.fuelPct))}%`,
-                      backgroundColor:
-                        telemetry.fuelPct < 15
-                          ? '#ef4444'
-                          : telemetry.fuelPct < 35
-                            ? '#f97316'
-                            : '#22c55e',
-                    }}
-                  />
+
+                {/* Classic 7-Segment-Style Digital Readout */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="p-3 rounded bg-[#05080b] border border-emerald-500/35">
+                    <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                      Sale Amount (INR)
+                    </p>
+                    <p className="mt-1 font-mono text-2xl font-bold text-emerald-400 tabular-nums tracking-wider">
+                      ₹{sessionRupees.toFixed(2).padStart(7, '0')}
+                    </p>
+                  </div>
+                  <div className="p-3 rounded bg-[#05080b] border border-sky-500/35">
+                    <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                      Volume Dispensed (L)
+                    </p>
+                    <p className="mt-1 font-mono text-2xl font-bold text-sky-400 tabular-nums tracking-wider">
+                      {sessionLiters.toFixed(2).padStart(6, '0')} L
+                    </p>
+                  </div>
                 </div>
-                <div className="flex items-center justify-between text-[11px] text-zinc-400 font-mono">
-                  <span>Empty Space: {missingLiters.toFixed(1)} L</span>
-                  <span>Full Tank Cost: {formatInr(fullRefuelCost)}</span>
+
+                {/* Vehicle Tank Gauge */}
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-baseline justify-between text-xs">
+                    <span className="text-zinc-400">Vehicle Diesel Tank</span>
+                    <span className="font-mono font-bold text-white tabular-nums">
+                      {telemetry.fuelLiters.toFixed(1)} / {telemetry.fuelCapacityLiters} L (
+                      {Math.round(telemetry.fuelPct)}%)
+                    </span>
+                  </div>
+                  <div className="h-3 w-full rounded bg-[#181c22] border border-white/10 overflow-hidden">
+                    <div
+                      className="h-full transition-all duration-150"
+                      style={{
+                        width: `${Math.min(100, Math.max(0, telemetry.fuelPct))}%`,
+                        backgroundColor:
+                          telemetry.fuelPct < 15
+                            ? '#ef4444'
+                            : telemetry.fuelPct < 35
+                              ? '#f97316'
+                              : '#22c55e',
+                      }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-zinc-400 font-mono">
+                    <span>Space Remaining: {missingLiters.toFixed(1)} L</span>
+                    <span>Full Tank Cost: {formatInr(fullRefuelCost)}</span>
+                  </div>
                 </div>
               </div>
 
@@ -161,8 +282,8 @@ export function ServiceStationModal() {
                 <div className="p-3 rounded bg-red-500/12 border border-red-500/40 flex items-start gap-2.5 text-xs text-red-200">
                   <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
                   <p>
-                    Fuel tank is punctured and actively leaking diesel. Drive across to Ghats 4x4
-                    Repair Garage to seal the tank after refuelling.
+                    Fuel tank is punctured and actively leaking diesel. Tap{' '}
+                    <strong>1-Click Service</strong> above or visit Ghats 4x4 Garage to seal the leak.
                   </p>
                 </div>
               )}
@@ -170,36 +291,67 @@ export function ServiceStationModal() {
               {missingLiters < 0.3 ? (
                 <div className="p-4 rounded bg-emerald-500/10 border border-emerald-500/30 flex items-center gap-2.5 text-xs text-emerald-300">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>Your 68L diesel tank is completely full. Ready for the trails.</span>
+                  <span>
+                    Your {telemetry.fuelCapacityLiters}L diesel tank is completely full. Ready for the road!
+                  </span>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  {[
-                    { label: '+10 Liters', liters: Math.min(10, missingLiters) },
-                    { label: '+25 Liters', liters: Math.min(25, missingLiters) },
-                    { label: 'Fill Full Tank', liters: missingLiters },
-                  ].map((opt) => {
-                    const cost = Math.ceil(opt.liters * FUEL_PRICE_PER_LITER_INR);
-                    const disabled = opt.liters < 0.25 || moneyInr < cost;
-                    return (
-                      <button
-                        key={opt.label}
-                        type="button"
-                        disabled={disabled}
-                        onClick={() => handleBuyFuel(opt.liters)}
-                        className={`p-3 rounded border text-left transition-colors ${
-                          disabled
-                            ? 'bg-[#15181e] border-white/6 text-zinc-500 cursor-not-allowed'
-                            : 'bg-[#1a1f27] border-orange-500/45 hover:bg-orange-500 hover:text-zinc-950 text-white'
-                        }`}
-                      >
-                        <p className="font-display text-xs font-bold tracking-wider">{opt.label}</p>
-                        <p className="mt-1 font-mono text-xs tabular-nums opacity-85">
-                          +{opt.liters.toFixed(1)} L · {formatInr(cost)}
-                        </p>
-                      </button>
-                    );
-                  })}
+                <div className="space-y-3">
+                  {/* Interactive Hold-to-Pump Nozzle Button */}
+                  <button
+                    type="button"
+                    disabled={moneyInr < FUEL_PRICE_PER_LITER_INR}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      soundEngine.unlock();
+                      setIsPumping(true);
+                    }}
+                    onPointerUp={() => setIsPumping(false)}
+                    onPointerLeave={() => setIsPumping(false)}
+                    onPointerCancel={() => setIsPumping(false)}
+                    className={`w-full py-3.5 px-4 rounded-lg border font-display text-sm font-bold tracking-wider flex items-center justify-center gap-2.5 transition-all select-none touch-none ${
+                      isPumping
+                        ? 'bg-emerald-500 border-emerald-300 text-zinc-950 scale-[0.99]'
+                        : moneyInr < FUEL_PRICE_PER_LITER_INR
+                          ? 'bg-[#171a20] border-white/10 text-zinc-500 cursor-not-allowed'
+                          : 'bg-orange-500 hover:bg-orange-400 border-orange-300 text-zinc-950'
+                    }`}
+                  >
+                    <Fuel className="w-4.5 h-4.5" />
+                    <span>
+                      {isPumping ? 'PUMPING DIESEL... (RELEASE TO STOP)' : 'HOLD NOZZLE TO PUMP DIESEL'}
+                    </span>
+                  </button>
+
+                  {/* Preset Quick Fill Buttons */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {[
+                      { label: '+10 Litres', liters: Math.min(10, missingLiters) },
+                      { label: '+25 Litres', liters: Math.min(25, missingLiters) },
+                      { label: 'Fill Full Tank', liters: missingLiters },
+                    ].map((opt) => {
+                      const cost = Math.ceil(opt.liters * FUEL_PRICE_PER_LITER_INR);
+                      const disabled = opt.liters < 0.25 || moneyInr < cost;
+                      return (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => handleBuyFuel(opt.liters)}
+                          className={`p-3 rounded-lg border text-left transition-colors ${
+                            disabled
+                              ? 'bg-[#15181e] border-white/6 text-zinc-500 cursor-not-allowed'
+                              : 'bg-[#1a1f27] border-white/15 hover:border-orange-400 hover:bg-[#222936] text-white'
+                          }`}
+                        >
+                          <p className="font-display text-xs font-bold tracking-wider">{opt.label}</p>
+                          <p className="mt-1 font-mono text-xs tabular-nums text-zinc-300">
+                            +{opt.liters.toFixed(1)} L · {formatInr(cost)}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 
@@ -241,16 +393,13 @@ export function ServiceStationModal() {
                   </button>
                   <button
                     type="button"
-                    disabled={quote.totalCostInr <= 0 || moneyInr < quote.totalCostInr}
-                    onClick={handleRepairAll}
-                    className={`px-3 py-1.5 rounded font-display text-xs font-bold tracking-wider transition-colors whitespace-nowrap ${
-                      quote.totalCostInr <= 0 || moneyInr < quote.totalCostInr
-                        ? 'bg-[#1a1e24] text-zinc-500 border border-white/8 cursor-not-allowed'
-                        : 'bg-orange-500 hover:bg-orange-400 text-zinc-950'
-                    }`}
+                    onClick={handleOneClickFullService}
+                    className="px-3 py-1.5 rounded bg-orange-500 hover:bg-orange-400 text-zinc-950 font-display text-xs font-bold tracking-wider transition-colors whitespace-nowrap"
                   >
-                    {quote.totalCostInr > 0
-                      ? `Repair All (${formatInr(quote.totalCostInr)})`
+                    {oneClickTotalCost > 0
+                      ? `1-Click Full Service (${formatInr(
+                          moneyInr >= oneClickTotalCost ? oneClickTotalCost : moneyInr
+                        )})`
                       : 'All Systems Optimal'}
                   </button>
                 </div>

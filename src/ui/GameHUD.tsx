@@ -45,6 +45,7 @@ import { TRAFFIC_SIGNALS } from '../world/trafficSystem';
 import { getMissionById } from '../world/missions';
 import { soundEngine } from '../audio/soundEngine';
 import { inputManager } from '../input/inputManager';
+import { buildRepairQuote, FUEL_PRICE_PER_LITER_INR } from '../physics/damageAndRollover';
 import type { DrivetrainMode } from '../types/game';
 
 const DRIVETRAIN_MODES: DrivetrainMode[] = ['2WD', '4H', '4L'];
@@ -161,8 +162,9 @@ function CurrencyCrestIcon({ className }: { className?: string }) {
   );
 }
 
-export function GameHUD() {
+export function GameHUD({ onOpenGarage }: { onOpenGarage?: () => void }) {
   const telemetry = useGameStore((s) => s.telemetry);
+  const purchaseOneClickService = useGameStore((s) => s.purchaseOneClickService);
   const cameraMode = useGameStore((s) => s.cameraMode);
   const cycleCameraMode = useGameStore((s) => s.cycleCameraMode);
   const adjustChaseZoom = useGameStore((s) => s.adjustChaseZoom);
@@ -391,6 +393,29 @@ export function GameHUD() {
     telemetry.warnings.tyre ||
     telemetry.warnings.transmission;
   const puncturedCount = telemetry.components.tyres.filter((t) => t.punctured).length;
+  const repairQuote = buildRepairQuote(telemetry.components);
+  const missingFuelLiters = Math.max(0, telemetry.fuelCapacityLiters - telemetry.fuelLiters);
+  const oneClickServiceCost = Math.max(
+    150,
+    repairQuote.totalCostInr + (missingFuelLiters >= 1 ? Math.ceil(missingFuelLiters * FUEL_PRICE_PER_LITER_INR) : 0)
+  );
+  const isOverDamagedOrImmobilized =
+    damageRounded >= 35 ||
+    telemetry.engineStatus === 'stalled' ||
+    telemetry.engineStatus === 'overheated' ||
+    telemetry.engineStatus === 'no_fuel' ||
+    telemetry.warnings.overheat ||
+    telemetry.warnings.engine ||
+    puncturedCount > 0 ||
+    telemetry.fuelPct < 10;
+
+  const handleOneClickService = () => {
+    soundEngine.unlock();
+    triggerHaptic(18);
+    setParkBrakeLocked(false);
+    inputManager.setTouchHandbrake(false);
+    purchaseOneClickService(oneClickServiceCost, true);
+  };
 
   // Determine PRND shifter state from real vehicle telemetry
   const isParked = (telemetry.handbrake || parkBrakeLocked) && telemetry.speedKmh < 1.5 && telemetry.gear === 0;
@@ -1091,12 +1116,19 @@ export function GameHUD() {
           <Briefcase className="w-4.5 h-4.5" />
         </button>
 
-        {/* 12. Vehicles & Fleet Garage */}
+        {/* 12. Out-of-Game Garage & Dealership */}
         <button
           type="button"
-          onClick={() => togglePanel('garage')}
-          title="Kerala Fleet & Vehicle Switcher (7 Vehicles)"
-          aria-label="Fleet Garage"
+          onClick={() => {
+            if (onOpenGarage) {
+              window.dispatchEvent(new Event('mudlands:flush-save'));
+              onOpenGarage();
+            } else {
+              togglePanel('garage');
+            }
+          }}
+          title="Exit to Out-of-Game Garage, Fleet & Shop (7 Vehicles)"
+          aria-label="Out-of-Game Garage"
           className={`w-9 h-9 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
             activePanel === 'garage'
               ? 'bg-orange-500 text-zinc-950'
@@ -1116,7 +1148,7 @@ export function GameHUD() {
             activePanel === 'phone'
               ? 'bg-emerald-500 text-zinc-950'
               : (nearbyToll && !nearbyToll.barrierOpen) || nearAtmZone
-                ? 'bg-amber-500 text-zinc-950 animate-pulse'
+                ? 'bg-amber-500 text-zinc-950'
                 : 'text-emerald-300 hover:bg-white/12'
           }`}
         >
@@ -1139,7 +1171,7 @@ export function GameHUD() {
         </button>
       </div>
 
-      {/* === TOP-RIGHT: CURRENCY BALANCE + COSMETIC SHOP CART + HIDE HUD === */}
+      {/* === TOP-RIGHT: CURRENCY BALANCE + OUT-OF-GAME GARAGE SHOP CART + HIDE HUD === */}
       <div
         className="fixed top-3 right-3 pointer-events-auto flex items-center gap-1.5"
         style={{
@@ -1154,9 +1186,16 @@ export function GameHUD() {
           </span>
           <button
             type="button"
-            onClick={() => togglePanel('shop')}
-            title="Cosmetic Customization Shop (Zero Pay-to-Win)"
-            aria-label="Open Cosmetic Shop"
+            onClick={() => {
+              if (onOpenGarage) {
+                window.dispatchEvent(new Event('mudlands:flush-save'));
+                onOpenGarage();
+              } else {
+                togglePanel('shop');
+              }
+            }}
+            title="Out-of-Game Garage & Shop (Buy Vehicles & Remaining Items)"
+            aria-label="Open Out-of-Game Shop"
             className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
               activePanel === 'shop'
                 ? 'bg-orange-500 text-zinc-950'
@@ -1178,7 +1217,7 @@ export function GameHUD() {
         </button>
       </div>
 
-      {/* === CONTEXTUAL TOP-CENTER ALERTS (ROLLOVER / FINE / TOLL / ATM / SERVICE / SIGNAL / NOTICE / DISCOVERY) === */}
+      {/* === CONTEXTUAL TOP-CENTER ALERTS (ROLLOVER / OVER-DAMAGE 1-CLICK SERVICE / FINE / TOLL / ATM / SERVICE / SIGNAL / NOTICE / DISCOVERY) === */}
       {telemetry.isFlipped ? (
         <div className="fixed top-16 left-1/2 -translate-x-1/2 pointer-events-auto">
           <div className="bg-[#181210]/95 border border-orange-500 rounded-xl px-4 py-2 flex items-center gap-3 shadow-xl">
@@ -1194,6 +1233,40 @@ export function GameHUD() {
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Recover</span>
+            </button>
+          </div>
+        </div>
+      ) : isOverDamagedOrImmobilized ? (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 pointer-events-auto">
+          <div className="bg-[#1c0f12]/96 border border-red-500/85 rounded-xl px-4 py-2 flex items-center gap-3 shadow-2xl">
+            <AlertTriangle className="w-4.5 h-4.5 text-red-400 shrink-0" />
+            <div className="text-xs">
+              <p className="font-display font-bold tracking-wider text-red-300 uppercase">
+                {telemetry.engineStatus === 'no_fuel' || telemetry.fuelPct < 10
+                  ? `OUT OF DIESEL (${telemetry.fuelLiters.toFixed(0)}L)`
+                  : telemetry.engineStatus === 'overheated' || telemetry.warnings.overheat
+                    ? `ENGINE OVERHEATED (${coolantRounded}°C)`
+                    : telemetry.engineStatus === 'stalled'
+                      ? `ENGINE DISABLED · ${damageRounded}% WEAR`
+                      : puncturedCount > 0
+                        ? `${puncturedCount} PUNCTURED TYRE · ${damageRounded}% WEAR`
+                        : `HEAVY VEHICLE DAMAGE (${damageRounded}%)`}
+              </p>
+              <p className="text-[11px] text-zinc-300">
+                One-click instant repair, tyres & diesel top-up using wallet money
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleOneClickService}
+              className="px-3.5 py-2 rounded-lg bg-orange-500 hover:bg-orange-400 text-zinc-950 font-display text-xs font-bold tracking-wider whitespace-nowrap flex items-center gap-1.5 shadow-lg transition-colors"
+            >
+              <Wrench className="w-3.5 h-3.5" />
+              <span>
+                {moneyInr >= oneClickServiceCost
+                  ? `1-Click Service · ₹${oneClickServiceCost.toLocaleString('en-IN')}`
+                  : `1-Click Service · ₹${Math.round(moneyInr).toLocaleString('en-IN')}`}
+              </span>
             </button>
           </div>
         </div>

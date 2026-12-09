@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { useGameStore } from '../store/useGameStore';
 import { soundEngine } from '../audio/soundEngine';
+import { buildRepairQuote, FUEL_PRICE_PER_LITER_INR } from '../physics/damageAndRollover';
 
 function HealthBar({
   label,
@@ -46,10 +47,18 @@ export function VehicleDiagnosticsDrawer() {
   const tyrePressureTargetPsi = useGameStore((s) => s.tyrePressureTargetPsi);
   const setTyrePressureTargetPsi = useGameStore((s) => s.setTyrePressureTargetPsi);
   const triggerHardResetToVillage = useGameStore((s) => s.triggerHardResetToVillage);
+  const moneyInr = useGameStore((s) => s.moneyInr);
+  const purchaseOneClickService = useGameStore((s) => s.purchaseOneClickService);
 
   if (activePanel !== 'diagnostics') return null;
 
   const { components, warnings } = telemetry;
+  const repairQuote = buildRepairQuote(components);
+  const missingFuelL = Math.max(0, telemetry.fuelCapacityLiters - telemetry.fuelLiters);
+  const serviceTotalCost =
+    repairQuote.totalCostInr + (missingFuelL >= 1 ? Math.ceil(missingFuelL * FUEL_PRICE_PER_LITER_INR) : 0);
+  const needsService =
+    serviceTotalCost > 0 || telemetry.damagePct >= 5 || telemetry.isOverheating || telemetry.engineStatus === 'stalled' || telemetry.engineStatus === 'no_fuel';
 
   const psiPresets = [
     { label: 'Mud (14 PSI)', psi: 14 },
@@ -78,6 +87,31 @@ export function VehicleDiagnosticsDrawer() {
       </div>
 
       <div className="p-4 space-y-4">
+        {/* 1-Click Complete Service & Repair */}
+        {needsService && (
+          <div className="p-3 rounded bg-[#1a130f] border border-orange-500/60 flex items-center justify-between gap-2.5">
+            <div className="min-w-0">
+              <p className="font-display text-xs font-bold tracking-wider text-orange-300 uppercase">
+                Instant 1-Click Service
+              </p>
+              <p className="text-[11px] text-zinc-300">
+                Repairs all wear ({Math.round(telemetry.damagePct)}%), tyres & fills diesel.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.unlock();
+                purchaseOneClickService(Math.max(150, serviceTotalCost), true);
+                closePanels();
+              }}
+              className="px-3 py-2 rounded bg-orange-500 hover:bg-orange-400 text-zinc-950 font-display text-xs font-bold tracking-wider whitespace-nowrap transition-colors"
+            >
+              Service · ₹{Math.min(moneyInr, Math.max(150, serviceTotalCost)).toLocaleString('en-IN')}
+            </button>
+          </div>
+        )}
+
         {/* Live Powertrain & Thermal Readouts */}
         <div className="grid grid-cols-2 gap-2 text-xs">
           <div className="p-2.5 rounded bg-[#0c0e11] border border-white/8">

@@ -245,6 +245,13 @@ export function OfficialWebsite({ onNavigate }: OfficialWebsiteProps) {
             >
               Overview
             </a>
+            <button
+              type="button"
+              onClick={() => onNavigate('/garage')}
+              className="py-5 border-b-2 border-transparent hover:text-[#f97316] transition-colors whitespace-nowrap shrink-0 uppercase"
+            >
+              Garage &amp; Shop
+            </button>
             <a
               href="#gameplay"
               className="py-5 border-b-2 border-transparent hover:text-white transition-colors whitespace-nowrap shrink-0"
@@ -262,12 +269,6 @@ export function OfficialWebsite({ onNavigate }: OfficialWebsiteProps) {
               className="py-5 border-b-2 border-transparent hover:text-white transition-colors whitespace-nowrap shrink-0"
             >
               Downloads
-            </a>
-            <a
-              href="#updates"
-              className="py-5 border-b-2 border-transparent hover:text-white transition-colors whitespace-nowrap shrink-0"
-            >
-              Updates
             </a>
           </nav>
 
@@ -328,15 +329,16 @@ export function OfficialWebsite({ onNavigate }: OfficialWebsiteProps) {
                 </span>
               </button>
 
-              <a
-                href="#gameplay"
-                className="-skew-x-12 px-6 py-3 bg-black/60 hover:bg-black/80 border border-white/65 text-white font-display text-xs sm:text-sm font-bold tracking-[0.12em] uppercase transition-colors"
+              <button
+                type="button"
+                onClick={() => onNavigate('/garage')}
+                className="-skew-x-12 px-6 py-3 bg-black/65 hover:bg-black/85 border border-white/65 text-white font-display text-xs sm:text-sm font-bold tracking-[0.12em] uppercase transition-colors"
               >
                 <span className="skew-x-12 flex items-center gap-2 whitespace-nowrap">
-                  <span>Explore the Game</span>
+                  <span>Garage &amp; Shop</span>
                   <Play className="w-3.5 h-3.5 fill-current" />
                 </span>
-              </a>
+              </button>
             </div>
           </div>
         </div>

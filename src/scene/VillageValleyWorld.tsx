@@ -15,6 +15,7 @@ import {
   createTerracottaRoofTexture,
 } from '../world/textures';
 import { useGameStore } from '../store/useGameStore';
+import { RealisticFuelStation } from './RealisticFuelStation';
 
 interface VillageValleyWorldProps {
   propsLayout: WorldPropLayout;
@@ -47,7 +48,6 @@ export function VillageValleyWorld({ propsLayout }: VillageValleyWorldProps) {
     roofTex,
     signTextures,
     teaShopSignTex,
-    fuelSignTex,
     garageSignTex,
   } = useMemo(() => {
     const geo = new THREE.PlaneGeometry(
@@ -87,12 +87,6 @@ export function VillageValleyWorld({ propsLayout }: VillageValleyWorldProps) {
       textColor: '#fef3c7',
       sublabel: 'VILLAGE TEA · BANANA FRY · REST STOP',
     });
-    const fuelSign = createSignTexture('MALABAR FUELS', {
-      bg: '#141e2b',
-      accent: '#f97316',
-      textColor: '#ffffff',
-      sublabel: '24H DIESEL · DRIVE-IN REFUELING',
-    });
     const garageSign = createSignTexture('GHATS 4x4 GARAGE', {
       bg: '#181c22',
       accent: '#ea580c',
@@ -106,7 +100,6 @@ export function VillageValleyWorld({ propsLayout }: VillageValleyWorldProps) {
       roofTex: roof,
       signTextures: signs,
       teaShopSignTex: teaSign,
-      fuelSignTex: fuelSign,
       garageSignTex: garageSign,
     };
   }, [propsLayout.signposts]);
@@ -406,7 +399,6 @@ export function VillageValleyWorld({ propsLayout }: VillageValleyWorldProps) {
       roofTex.dispose();
       signTextures.forEach((t) => t.dispose());
       teaShopSignTex.dispose();
-      fuelSignTex.dispose();
       garageSignTex.dispose();
       boulderGeo.dispose();
       palmTrunkGeo.dispose();
@@ -425,7 +417,6 @@ export function VillageValleyWorld({ propsLayout }: VillageValleyWorldProps) {
     roofTex,
     signTextures,
     teaShopSignTex,
-    fuelSignTex,
     garageSignTex,
     boulderGeo,
     palmTrunkGeo,
@@ -746,80 +737,12 @@ export function VillageValleyWorld({ propsLayout }: VillageValleyWorldProps) {
         )}
       </group>
 
-      {/* Malabar Fuels Station (Drive-In Refueling Forecourt) */}
-      <group
-        name="Malabar-Fuels-Station"
+      {/* Realistic Malabar Fuels Station (Drive-In Refueling Forecourt, Totem Board & Digital Pumps) */}
+      <RealisticFuelStation
         position={[fuelStation.x, fuelStation.y, fuelStation.z]}
-        rotation={[0, fuelStation.yaw, 0]}
-      >
-        {/* Concrete forecourt apron */}
-        <mesh position={[0, 0.08, 0]} receiveShadow>
-          <boxGeometry args={[12.5, 0.16, 9.5]} />
-          <meshStandardMaterial color="#585d64" roughness={0.86} />
-        </mesh>
-        {/* Central concrete pump island */}
-        <mesh position={[0, 0.26, 0]} castShadow receiveShadow>
-          <boxGeometry args={[1.65, 0.36, 5.2]} />
-          <meshStandardMaterial color="#737880" roughness={0.82} />
-        </mesh>
-        {/* Twin Diesel Fuel Dispensers */}
-        {[-1.35, 1.35].map((pz, i) => (
-          <group key={`pump-${i}`} position={[0, 1.25, pz]}>
-            <mesh castShadow>
-              <boxGeometry args={[0.82, 1.65, 0.62]} />
-              <meshStandardMaterial color="#e2e8f0" roughness={0.36} metalness={0.35} />
-            </mesh>
-            <mesh position={[0, 0.72, 0]}>
-              <boxGeometry args={[0.86, 0.28, 0.66]} />
-              <meshStandardMaterial color="#ea580c" roughness={0.38} />
-            </mesh>
-            {/* Lit digital fuel display */}
-            <mesh position={[0.42, 0.28, 0]}>
-              <boxGeometry args={[0.02, 0.34, 0.44]} />
-              <meshStandardMaterial
-                color="#0f172a"
-                emissive="#38bdf8"
-                emissiveIntensity={0.65}
-              />
-            </mesh>
-            <mesh position={[-0.42, 0.28, 0]}>
-              <boxGeometry args={[0.02, 0.34, 0.44]} />
-              <meshStandardMaterial
-                color="#0f172a"
-                emissive="#38bdf8"
-                emissiveIntensity={0.65}
-              />
-            </mesh>
-          </group>
-        ))}
-        {/* Canopy Steel Support Columns */}
-        {[-2.2, 2.2].map((pz, i) => (
-          <mesh key={`col-${i}`} position={[0, 2.45, pz]} castShadow>
-            <boxGeometry args={[0.42, 4.6, 0.42]} />
-            <meshStandardMaterial color="#1e293b" roughness={0.45} metalness={0.65} />
-          </mesh>
-        ))}
-        {/* Forecourt Overhead Canopy & Illuminated Orange Fascia */}
-        <mesh position={[0, 4.85, 0]} castShadow receiveShadow>
-          <boxGeometry args={[10.8, 0.65, 7.6]} />
-          <meshStandardMaterial color="#1e293b" roughness={0.42} metalness={0.5} />
-        </mesh>
-        <mesh position={[0, 4.85, 3.84]}>
-          <boxGeometry args={[10.9, 0.34, 0.08]} />
-          <meshStandardMaterial
-            color="#f97316"
-            emissive="#f97316"
-            emissiveIntensity={isNightOrDusk ? 1.4 : 0.25}
-          />
-        </mesh>
-        <mesh position={[5.44, 4.85, 0]}>
-          <boxGeometry args={[0.08, 0.92, 4.8]} />
-          <meshStandardMaterial map={fuelSignTex} roughness={0.4} />
-        </mesh>
-        {isNightOrDusk && (
-          <pointLight position={[0, 4.3, 0]} color="#fff5e0" intensity={18} distance={20} decay={2} />
-        )}
-      </group>
+        yaw={fuelStation.yaw}
+        isNightOrDusk={isNightOrDusk}
+      />
 
       {/* Ghats 4x4 Repair Garage (Open Drive-In Service Bay) */}
       <group

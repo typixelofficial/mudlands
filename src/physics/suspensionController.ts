@@ -239,7 +239,8 @@ export class SuspensionController {
         springForce += stopExcess * this.config.springStiffness * 2.5;
       }
 
-      const normalForce = Math.max(0, Math.min(28000, springForce));
+      const maxCornerForce = Math.max(28000, this.config.springStiffness * 1.45);
+      const normalForce = Math.max(0, Math.min(maxCornerForce, springForce));
       ws.normalLoadN = normalForce;
 
       _anchorWorld

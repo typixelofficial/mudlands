@@ -14,6 +14,7 @@ import { MissionsAndCareerModal } from './ui/MissionsAndCareerModal';
 import { OfficialWebsite } from './website/OfficialWebsite';
 import { LegalPages } from './website/LegalPages';
 import { AdminDashboard } from './website/AdminDashboard';
+import { OutOfGameGarage } from './website/OutOfGameGarage';
 import { useGameStore } from './store/useGameStore';
 import { loadPlayerState, savePlayerState } from './storage/indexedDb';
 import { detectRuntimePlatform, trackAnonymousEvent } from './storage/cloudSaveMigration';
@@ -28,7 +29,7 @@ function resolveInitialRoute(): string {
     return '/play';
   }
   const p = window.location.pathname || '/';
-  if (p === '/play' || p === '/privacy' || p === '/terms' || p === '/admin') {
+  if (p === '/play' || p === '/garage' || p === '/privacy' || p === '/terms' || p === '/admin') {
     return p;
   }
   return '/';
@@ -322,14 +323,20 @@ function MudlandsGameShell({ onNavigate }: { onNavigate: (path: string) => void 
   return (
     <main className="relative w-full h-full overflow-hidden bg-[#0e1013]">
       <MudlandsCanvas />
-      <GameHUD />
+      <GameHUD onOpenGarage={() => onNavigate('/garage')} />
       <EnvironmentDrawer />
       <VehicleDiagnosticsDrawer />
       <ServiceStationModal />
       <CosmeticShopModal />
       <InGamePhoneModal />
       <MissionsAndCareerModal />
-      <PauseAndSettingsModal onNavigateHome={isNative ? undefined : () => onNavigate('/')} />
+      <PauseAndSettingsModal
+        onNavigateHome={isNative ? undefined : () => onNavigate('/')}
+        onNavigateGarage={() => {
+          window.dispatchEvent(new Event('mudlands:flush-save'));
+          onNavigate('/garage');
+        }}
+      />
       <MusicPlayerWidget />
       <TouchControls />
       <LoadingOverlay />
@@ -342,7 +349,11 @@ export default function App() {
 
   const navigate = useCallback((nextPath: string) => {
     const normalized =
-      nextPath === '/play' || nextPath === '/privacy' || nextPath === '/terms' || nextPath === '/admin'
+      nextPath === '/play' ||
+      nextPath === '/garage' ||
+      nextPath === '/privacy' ||
+      nextPath === '/terms' ||
+      nextPath === '/admin'
         ? nextPath
         : '/';
     if (typeof window !== 'undefined' && window.location.pathname !== normalized) {
@@ -361,6 +372,9 @@ export default function App() {
 
   if (route === '/play') {
     return <MudlandsGameShell onNavigate={navigate} />;
+  }
+  if (route === '/garage') {
+    return <OutOfGameGarage onNavigate={navigate} />;
   }
   if (route === '/privacy') {
     return <LegalPages page="privacy" onNavigate={navigate} />;

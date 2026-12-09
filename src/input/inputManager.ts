@@ -238,6 +238,9 @@ class InputManager {
 
     const kbThrottle = this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0;
     const kbReverse = this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0;
+    if ((kbThrottle > 0 || kbReverse > 0) && this.touchHandbrake) {
+      this.touchHandbrake = false;
+    }
     const kbBrake = this.keys.has('Space') ? 1 : 0;
     const kbClutch = this.keys.has('ControlLeft') || this.keys.has('KeyK') ? 1 : 0;
     const kbLeft = this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0;

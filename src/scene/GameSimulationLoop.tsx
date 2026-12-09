@@ -213,6 +213,11 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
         simRef.current?.repairComponent(serviceCommand.component);
       } else if (serviceCommand.type === 'wash_only') {
         simRef.current?.washVehicle();
+      } else if (serviceCommand.type === 'full_service') {
+        inputManager.setTouchHandbrake(false);
+        inputManager.requestDirectGear(1);
+        simRef.current?.fullServiceWithFuel(serviceCommand.refuelToFull ?? true);
+        window.dispatchEvent(new Event('mudlands:flush-save'));
       }
     }
   }, [serviceCommand]);
@@ -336,7 +341,11 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
       .then(() => {
         if (cancelled) return;
         readyRef.current = true;
-        useGameStore.getState().setPhysicsReady(true);
+        const stInit = useGameStore.getState();
+        stInit.setPhysicsReady(true);
+        if (stInit.hydratedVehicleCondition) {
+          stInit.clearHydratedVehicleCondition();
+        }
 
         // Apply active mission cargo load & toll barrier states immediately after init
         const st = useGameStore.getState();

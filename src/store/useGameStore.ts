@@ -76,9 +76,10 @@ export interface WinchActionCommand {
 
 export interface ServiceActionCommand {
   id: number;
-  type: 'refuel_liters' | 'repair_component' | 'wash_only';
+  type: 'refuel_liters' | 'repair_component' | 'wash_only' | 'full_service';
   liters?: number;
   component?: RepairComponentKey;
+  refuelToFull?: boolean;
 }
 
 interface GameState {
@@ -233,6 +234,11 @@ interface GameState {
   triggerRepairOnly: () => void;
   purchaseFuel: (liters: number, totalCostInr: number) => boolean;
   purchaseRepair: (component: RepairComponentKey, totalCostInr: number) => boolean;
+  purchaseOneClickService: (
+    totalCostInr: number,
+    refuelToFull?: boolean
+  ) => { ok: boolean; paidInr: number; emergencyAssisted: boolean };
+  clearHydratedVehicleCondition: () => void;
   requestFreeWash: () => void;
   spendMoney: (amountInr: number) => boolean;
   addMoney: (amountInr: number) => void;
@@ -738,6 +744,59 @@ export const useGameStore = create<GameState>((set, get) => ({
     });
     return true;
   },
+  purchaseOneClickService: (totalCostInr, refuelToFull = true) => {
+    const s = get();
+    const quoted = Math.max(0, Math.round(totalCostInr));
+    const canAffordFull = s.moneyInr >= quoted;
+    const paidInr = canAffordFull ? quoted : Math.max(0, Math.floor(s.moneyInr));
+    const emergencyAssisted = !canAffordFull && quoted > 0;
+    const nextBalance = Math.max(0, s.moneyInr - paidInr);
+    const now = Date.now();
+    const ledgerEntry: WalletLedgerEntry = {
+      id: `led-${now}-${++cmdSeq}`,
+      kind: 'service',
+      label: emergencyAssisted
+        ? '1-Click Roadside Service (Emergency Assist)'
+        : refuelToFull
+          ? '1-Click Complete Vehicle Service & Fuel'
+          : '1-Click Complete Vehicle Repair',
+      amountInr: -paidInr,
+      balanceAfterInr: nextBalance,
+      timestamp: now,
+    };
+    set((prev) => ({
+      moneyInr: nextBalance,
+      engineIgnitionOn: true,
+      transmissionMode: 'auto',
+      hydratedVehicleCondition: null,
+      serviceCommand: { id: ++cmdSeq, type: 'full_service', refuelToFull },
+      career: {
+        ...prev.career,
+        activeMission: prev.career.activeMission
+          ? {
+              ...prev.career.activeMission,
+              repairsSpentInr: prev.career.activeMission.repairsSpentInr + paidInr,
+            }
+          : null,
+        walletLedger:
+          paidInr > 0
+            ? [ledgerEntry, ...prev.career.walletLedger].slice(0, 100)
+            : prev.career.walletLedger,
+      },
+      recentMissionNotice: {
+        title: emergencyAssisted
+          ? 'Roadside Service Complete'
+          : `Vehicle Serviced (−₹${paidInr.toLocaleString('en-IN')})`,
+        detail: refuelToFull
+          ? '100% engine, tyres, brakes & full tank restored. Ready to drive!'
+          : '100% mechanical repair & engine restart complete. Ready to drive!',
+        tone: 'success',
+        ts: now,
+      },
+    }));
+    return { ok: true, paidInr, emergencyAssisted };
+  },
+  clearHydratedVehicleCondition: () => set({ hydratedVehicleCondition: null }),
   requestFreeWash: () =>
     set({
       serviceCommand: { id: ++cmdSeq, type: 'wash_only' },
