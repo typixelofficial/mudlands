@@ -1,0 +1,375 @@
+import { useCallback, useEffect, useState } from 'react';
+import { MudlandsCanvas } from './scene/MudlandsCanvas';
+import { GameHUD } from './ui/GameHUD';
+import { EnvironmentDrawer } from './ui/EnvironmentDrawer';
+import { VehicleDiagnosticsDrawer } from './ui/VehicleDiagnosticsDrawer';
+import { ServiceStationModal } from './ui/ServiceStationModal';
+import { CosmeticShopModal } from './ui/CosmeticShopModal';
+import { PauseAndSettingsModal } from './ui/PauseAndSettingsModal';
+import { TouchControls } from './ui/TouchControls';
+import { LoadingOverlay } from './ui/LoadingOverlay';
+import { MusicPlayerWidget } from './ui/MusicPlayerWidget';
+import { InGamePhoneModal } from './ui/InGamePhoneModal';
+import { MissionsAndCareerModal } from './ui/MissionsAndCareerModal';
+import { OfficialWebsite } from './website/OfficialWebsite';
+import { LegalPages } from './website/LegalPages';
+import { AdminDashboard } from './website/AdminDashboard';
+import { useGameStore } from './store/useGameStore';
+import { loadPlayerState, savePlayerState } from './storage/indexedDb';
+import { detectRuntimePlatform, trackAnonymousEvent } from './storage/cloudSaveMigration';
+import { soundEngine } from './audio/soundEngine';
+import { cabinMusicPlayer } from './audio/musicPlayer';
+
+function resolveInitialRoute(): string {
+  if (typeof window === 'undefined') return '/';
+  const platform = detectRuntimePlatform();
+  // Native Android (Capacitor) and Windows (Tauri) builds launch directly into the playable 3D simulator
+  if (platform === 'android' || platform === 'windows') {
+    return '/play';
+  }
+  const p = window.location.pathname || '/';
+  if (p === '/play' || p === '/privacy' || p === '/terms' || p === '/admin') {
+    return p;
+  }
+  return '/';
+}
+
+function MudlandsGameShell({ onNavigate }: { onNavigate: (path: string) => void }) {
+  // Hydrate progress, wallet, vehicle condition, cosmetics & settings from IndexedDB on boot and persist periodically
+  useEffect(() => {
+    let active = true;
+    const sessionStartMs = Date.now();
+
+    loadPlayerState().then((saved) => {
+      if (!active) return;
+      useGameStore.getState().hydrateFromStorage({
+        vehicleId: saved.vehicleId,
+        odometerKm: saved.odometerKm,
+        moneyInr: saved.moneyInr,
+        discoveredLandmarks: saved.discoveredLandmarks,
+        timeOfDay: saved.settings.timeOfDay,
+        weather: saved.settings.weather,
+        cameraMode: saved.settings.cameraMode,
+        audioMuted: saved.settings.audioMuted,
+        audioVolume: saved.settings.audioVolume,
+        autoTimeCycle: saved.settings.autoTimeCycle,
+        touchControlsOverride: saved.settings.touchControlsOverride,
+        graphicsQuality: saved.settings.graphicsQuality,
+        lastPosition: saved.lastPosition,
+        lastYaw: saved.lastYaw,
+        vehicleCondition: saved.vehicleCondition,
+        career: saved.career,
+        customization: saved.customization,
+        mobileSettings: saved.mobileSettings,
+        displaySettings: saved.displaySettings,
+        analyticsConsent: saved.analyticsConsent,
+      });
+      if (saved.analyticsConsent === 'granted') {
+        trackAnonymousEvent('granted', 'session_start');
+        trackAnonymousEvent('granted', 'vehicle_used', saved.vehicleId || 'malabar-4x4-mk1');
+      }
+    });
+
+    const persistSnapshot = () => {
+      const s = useGameStore.getState();
+      if (!s.isPhysicsReady) return;
+      const yawRad = (-s.telemetry.headingDeg * Math.PI) / 180;
+      void savePlayerState({
+        id: 'default_driver',
+        schemaVersion: 3,
+        regionId: s.activeRegionId,
+        vehicleId: s.activeVehicleId,
+        odometerKm: s.odometerKm,
+        moneyInr: s.moneyInr,
+        discoveredLandmarks: s.discoveredLandmarks,
+        lastPosition: s.telemetry.position,
+        lastYaw: yawRad,
+        vehicleCondition: {
+          fuelLiters: s.telemetry.fuelLiters,
+          tyrePressureTargetPsi: s.tyrePressureTargetPsi,
+          components: {
+            ...s.telemetry.components,
+            headlights: { ...s.telemetry.components.headlights },
+            suspension: [...s.telemetry.components.suspension] as [number, number, number, number],
+            tyres: s.telemetry.components.tyres.map((t) => ({ ...t })) as typeof s.telemetry.components.tyres,
+          },
+        },
+        career: {
+          ...s.career,
+          unlockedVehicles: [...s.career.unlockedVehicles],
+          completedMissionIds: [...s.career.completedMissionIds],
+          activeMission: s.career.activeMission ? { ...s.career.activeMission } : null,
+          deliveryRecords: [...s.career.deliveryRecords],
+          tollTransactions: [...s.career.tollTransactions],
+          trafficFines: [...s.career.trafficFines],
+          walletLedger: [...s.career.walletLedger],
+        },
+        customization: {
+          ...s.customization,
+          ownedCosmetics: [...s.customization.ownedCosmetics],
+        },
+        mobileSettings: { ...s.mobileSettings },
+        displaySettings: { ...s.displaySettings },
+        analyticsConsent: s.analyticsConsent,
+        settings: {
+          timeOfDay: s.timeOfDay,
+          weather: s.weather,
+          cameraMode: s.cameraMode,
+          audioMuted: s.audioMuted,
+          audioVolume: s.audioVolume,
+          autoTimeCycle: s.autoTimeCycle,
+          touchControlsOverride: s.touchControlsOverride,
+          graphicsQuality: s.graphicsQuality,
+        },
+        updatedAt: Date.now(),
+      });
+    };
+
+    const handleAndroidBack = () => {
+      const st = useGameStore.getState();
+      if (st.activePanel !== 'none') {
+        st.closePanels();
+      } else {
+        st.togglePaused();
+      }
+    };
+
+    const saveTimer = window.setInterval(persistSnapshot, 8000);
+    window.addEventListener('beforeunload', persistSnapshot);
+    window.addEventListener('mudlands:flush-save', persistSnapshot);
+    window.addEventListener('mudlands:android-back', handleAndroidBack);
+
+    return () => {
+      active = false;
+      window.clearInterval(saveTimer);
+      window.removeEventListener('beforeunload', persistSnapshot);
+      window.removeEventListener('mudlands:flush-save', persistSnapshot);
+      window.removeEventListener('mudlands:android-back', handleAndroidBack);
+      persistSnapshot();
+      const minutes = (Date.now() - sessionStartMs) / 60_000;
+      const consent = useGameStore.getState().analyticsConsent;
+      if (consent === 'granted' && minutes > 0.1) {
+        trackAnonymousEvent('granted', 'session_end', undefined, minutes);
+      }
+      soundEngine.dispose();
+      cabinMusicPlayer.dispose();
+    };
+  }, []);
+
+  // Global keyboard shortcuts & first-gesture Web Audio unlock
+  useEffect(() => {
+    const unlockAudio = () => soundEngine.unlock();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      soundEngine.unlock();
+
+      const store = useGameStore.getState();
+
+      // Hold-to-operate winch reel / pay-out & horn controls
+      if (e.code === 'KeyJ') {
+        store.setWinchReelIn(true);
+        return;
+      }
+      if (e.code === 'KeyO') {
+        store.setWinchPayOut(true);
+        return;
+      }
+      if (e.code === 'KeyH' && !e.shiftKey) {
+        store.setHornActive(true);
+        return;
+      }
+
+      if (e.repeat) return;
+
+      switch (e.code) {
+        case 'KeyC':
+          store.cycleCameraMode();
+          break;
+        case 'Digit1':
+          store.setCameraMode('cockpit');
+          break;
+        case 'Digit2':
+          store.setCameraMode('chase');
+          break;
+        case 'KeyM':
+          store.toggleMusicPlay();
+          break;
+        case 'KeyU':
+          store.toggleSeatBelt();
+          break;
+        case 'KeyV':
+          store.cycleWiperMode();
+          break;
+        case 'KeyZ':
+          store.toggleIndicator('left');
+          break;
+        case 'KeyX':
+          store.toggleIndicator('right');
+          break;
+        case 'KeyB':
+          store.toggleIndicator('hazard');
+          break;
+        case 'KeyG':
+          store.toggleInteriorLight();
+          break;
+        case 'KeyF':
+          store.toggleDefog();
+          break;
+        case 'KeyQ':
+          store.cycleDrivetrain();
+          break;
+        case 'KeyE':
+          store.toggleDiffLock();
+          break;
+        case 'KeyL':
+          if (e.shiftKey) {
+            store.toggleHighBeam();
+          } else {
+            store.toggleHeadlights();
+          }
+          break;
+        case 'KeyY':
+          store.dispatchWinchCommand('toggle_attach');
+          break;
+        case 'Tab':
+          if (store.telemetry.winch.attached) {
+            e.preventDefault();
+            store.dispatchWinchCommand('cycle_anchor');
+          }
+          break;
+        case 'KeyP':
+          store.togglePanel('diagnostics');
+          break;
+        case 'Enter':
+          if (store.nearbyToll && !store.nearbyToll.barrierOpen) {
+            store.openPanel('phone');
+          } else if (store.nearAtmZone) {
+            store.openPanel('phone');
+          } else if (store.serviceZoneHint !== 'none') {
+            store.openPanel('service');
+          }
+          break;
+        case 'KeyR':
+          if (e.shiftKey) {
+            store.triggerHardResetToVillage();
+          } else {
+            store.triggerRecovery();
+          }
+          break;
+        case 'KeyI':
+          store.toggleEngineIgnition();
+          break;
+        case 'KeyT':
+          store.toggleTransmissionMode();
+          break;
+        case 'BracketLeft':
+          store.adjustChaseZoom(-1.0);
+          break;
+        case 'BracketRight':
+          store.adjustChaseZoom(1.0);
+          break;
+        case 'F2':
+          e.preventDefault();
+          store.setHudCollapsed(!store.hudCollapsed);
+          break;
+        case 'KeyH':
+          if (e.shiftKey) {
+            store.setHudCollapsed(!store.hudCollapsed);
+          }
+          break;
+        case 'Escape':
+          if (store.activePanel !== 'none' || store.musicPanelOpen) {
+            store.closePanels();
+          } else {
+            store.togglePaused();
+          }
+          break;
+        default:
+          break;
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      const store = useGameStore.getState();
+      if (e.code === 'KeyJ') store.setWinchReelIn(false);
+      if (e.code === 'KeyO') store.setWinchPayOut(false);
+      if (e.code === 'KeyH') store.setHornActive(false);
+    };
+
+    const onBlur = () => {
+      const store = useGameStore.getState();
+      store.setWinchReelIn(false);
+      store.setWinchPayOut(false);
+      store.setHornActive(false);
+    };
+
+    window.addEventListener('pointerdown', unlockAudio, { passive: true });
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+
+    return () => {
+      window.removeEventListener('pointerdown', unlockAudio);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
+
+  const isNative = detectRuntimePlatform() !== 'web';
+
+  return (
+    <main className="relative w-full h-full overflow-hidden bg-[#0e1013]">
+      <MudlandsCanvas />
+      <GameHUD />
+      <EnvironmentDrawer />
+      <VehicleDiagnosticsDrawer />
+      <ServiceStationModal />
+      <CosmeticShopModal />
+      <InGamePhoneModal />
+      <MissionsAndCareerModal />
+      <PauseAndSettingsModal onNavigateHome={isNative ? undefined : () => onNavigate('/')} />
+      <MusicPlayerWidget />
+      <TouchControls />
+      <LoadingOverlay />
+    </main>
+  );
+}
+
+export default function App() {
+  const [route, setRoute] = useState<string>(resolveInitialRoute);
+
+  const navigate = useCallback((nextPath: string) => {
+    const normalized =
+      nextPath === '/play' || nextPath === '/privacy' || nextPath === '/terms' || nextPath === '/admin'
+        ? nextPath
+        : '/';
+    if (typeof window !== 'undefined' && window.location.pathname !== normalized) {
+      window.history.pushState({}, '', normalized);
+    }
+    setRoute(normalized);
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setRoute(resolveInitialRoute());
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  if (route === '/play') {
+    return <MudlandsGameShell onNavigate={navigate} />;
+  }
+  if (route === '/privacy') {
+    return <LegalPages page="privacy" onNavigate={navigate} />;
+  }
+  if (route === '/terms') {
+    return <LegalPages page="terms" onNavigate={navigate} />;
+  }
+  if (route === '/admin') {
+    return <AdminDashboard onNavigate={navigate} />;
+  }
+  return <OfficialWebsite onNavigate={navigate} />;
+}

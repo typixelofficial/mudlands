@@ -1,0 +1,1212 @@
+import { create } from 'zustand';
+import {
+  createDefaultCareerState,
+  createPristineComponents,
+  type CameraMode,
+  type DrivetrainMode,
+  type GraphicsQuality,
+  type IndicatorMode,
+  type MissionEarningsBreakdown,
+  type PersistedCareerState,
+  type PersistedVehicleCondition,
+  type RegionId,
+  type RepairComponentKey,
+  type TollTransactionRecord,
+  type TrafficFineRecord,
+  type TransmissionMode,
+  type VehicleTelemetry,
+  type WalletLedgerEntry,
+  type WeatherType,
+  type WinchMountPoint,
+  type WiperMode,
+} from '../types/game';
+import { STARTING_MONEY_INR } from '../storage/indexedDb';
+import { getVehicleConfigById } from '../physics/vehicleConfig';
+import { getLevelFromXp, getMissionById } from '../world/missions';
+import type { SignalApproachStatus } from '../world/trafficSystem';
+import type { ActiveTollProximity } from '../world/tollSystem';
+import {
+  DEFAULT_DISPLAY_SETTINGS,
+  DEFAULT_MOBILE_SETTINGS,
+  DEFAULT_VEHICLE_CUSTOMIZATION,
+  type AnalyticsConsentStatus,
+  type DisplaySettings,
+  type HornStyleId,
+  type InputDeviceProfile,
+  type MobileControlSettings,
+  type VehicleCustomization,
+} from '../types/platform';
+
+interface DiscoveryToast {
+  id: string;
+  name: string;
+  description: string;
+}
+
+const VALID_CAMERAS: CameraMode[] = ['cockpit', 'chase'];
+
+function normalizeSavedCamera(raw: string): CameraMode {
+  return raw === 'chase' ? 'chase' : 'cockpit';
+}
+
+export interface CustomMusicTrack {
+  id: string;
+  title: string;
+  artist: string;
+  url: string;
+}
+
+export type ActivePanelType =
+  | 'none'
+  | 'environment'
+  | 'controls'
+  | 'regions'
+  | 'diagnostics'
+  | 'service'
+  | 'shop'
+  | 'settings'
+  | 'phone'
+  | 'missions'
+  | 'garage';
+
+export interface WinchActionCommand {
+  id: number;
+  type: 'toggle_attach' | 'detach' | 'cycle_anchor' | 'toggle_mount';
+}
+
+export interface ServiceActionCommand {
+  id: number;
+  type: 'refuel_liters' | 'repair_component' | 'wash_only';
+  liters?: number;
+  component?: RepairComponentKey;
+}
+
+interface GameState {
+  isPhysicsReady: boolean;
+  activeRegionId: RegionId;
+  activeVehicleId: string;
+
+  // Environment, graphics & camera controls
+  timeOfDay: number; // 0..24 hours
+  autoTimeCycle: boolean;
+  weather: WeatherType;
+  cameraMode: CameraMode;
+  chaseZoom: number; // 4.8m .. 12.5m adjustable third-person zoom
+  graphicsQuality: GraphicsQuality;
+
+  // Vehicle driver controls & interior accessories
+  drivetrain: DrivetrainMode;
+  transmissionMode: TransmissionMode;
+  diffLock: boolean;
+  headlightsOn: boolean;
+  highBeamOn: boolean;
+  hornActive: boolean;
+  manualHeadlightOverride: boolean;
+  engineIgnitionOn: boolean;
+  wiperMode: WiperMode;
+  indicators: IndicatorMode;
+  interiorLightOn: boolean;
+  defogOn: boolean;
+  seatBeltOn: boolean;
+  tyrePressureTargetPsi: number; // 12..38 PSI
+
+  // Winch & Recovery controls
+  winchMount: WinchMountPoint;
+  winchReelIn: boolean;
+  winchPayOut: boolean;
+  winchCommand: WinchActionCommand | null;
+
+  // Audio, cabin stereo music player & UI state
+  isPaused: boolean;
+  activeInputDevice: InputDeviceProfile;
+  navigationTargetId: string | null;
+  mobileSettings: MobileControlSettings;
+  displaySettings: DisplaySettings;
+  customization: VehicleCustomization;
+  analyticsConsent: AnalyticsConsentStatus;
+  audioMuted: boolean;
+  audioVolume: number;
+  musicPlaying: boolean;
+  musicTrackIndex: number;
+  musicVolume: number;
+  musicPanelOpen: boolean;
+  customTracks: CustomMusicTrack[];
+  hudCollapsed: boolean;
+  activePanel: ActivePanelType;
+  touchControlsOverride: 'auto' | 'on' | 'off';
+
+  // Progress, economy & service (persisted to IndexedDB)
+  odometerKm: number;
+  moneyInr: number;
+  discoveredLandmarks: string[];
+  recentDiscovery: DiscoveryToast | null;
+  recoverySignal: number;
+  hardResetSignal: number;
+  refuelSignal: number;
+  repairSignal: number;
+  serviceCommand: ServiceActionCommand | null;
+  serviceZoneHint: 'none' | 'fuel' | 'garage';
+  spawnOverride: { position: [number, number, number]; yaw: number } | null;
+  hydratedVehicleCondition: PersistedVehicleCondition | null;
+
+  // Phase 14: Career, Missions, Traffic Signals, Toll Plazas, MudPay & ATM
+  career: PersistedCareerState;
+  nearestSignal: SignalApproachStatus | null;
+  recentTrafficFine: { intersectionName: string; amountInr: number; ts: number } | null;
+  nearbyToll: ActiveTollProximity | null;
+  tollBarriersOpen: Record<string, boolean>;
+  lastTollReceipt: TollTransactionRecord | null;
+  nearAtmZone: boolean;
+  recentEarningsSummary: MissionEarningsBreakdown | null;
+  recentMissionNotice: { title: string; detail: string; tone: 'info' | 'success' | 'warn'; ts: number } | null;
+
+  // Live telemetry updated at ~20Hz from simulation loop
+  telemetry: VehicleTelemetry;
+
+  // Actions
+  setPhysicsReady: (ready: boolean) => void;
+  setTimeOfDay: (hour: number) => void;
+  setAutoTimeCycle: (enabled: boolean) => void;
+  setWeather: (weather: WeatherType) => void;
+  setCameraMode: (mode: CameraMode) => void;
+  cycleCameraMode: () => void;
+  adjustChaseZoom: (delta: number) => void;
+  setChaseZoom: (dist: number) => void;
+  setGraphicsQuality: (quality: GraphicsQuality) => void;
+  setDrivetrain: (mode: DrivetrainMode) => void;
+  cycleDrivetrain: () => void;
+  setTransmissionMode: (mode: TransmissionMode) => void;
+  toggleTransmissionMode: () => void;
+  toggleDiffLock: () => void;
+  toggleHeadlights: () => void;
+  toggleHighBeam: () => void;
+  setHornActive: (active: boolean) => void;
+  setPaused: (paused: boolean) => void;
+  togglePaused: () => void;
+  setActiveInputDevice: (device: InputDeviceProfile) => void;
+  setNavigationTargetId: (landmarkId: string | null) => void;
+  updateMobileSettings: (patch: Partial<MobileControlSettings>) => void;
+  updateDisplaySettings: (patch: Partial<DisplaySettings>) => void;
+  setAnalyticsConsent: (consent: AnalyticsConsentStatus) => void;
+  purchaseAndEquipCosmetic: (
+    itemId: string,
+    slot: 'paint' | 'decal' | 'rim' | 'interior' | 'horn' | 'roofRack' | 'bullbarTrim',
+    costInr: number,
+    hornValue?: HornStyleId
+  ) => boolean;
+  toggleAccessory: (accessory: 'roofRack' | 'bullbarTrim') => void;
+  toggleEngineIgnition: () => void;
+  setEngineIgnition: (on: boolean) => void;
+  setWiperMode: (mode: WiperMode) => void;
+  cycleWiperMode: () => void;
+  toggleIndicator: (side: 'left' | 'right' | 'hazard') => void;
+  setIndicators: (mode: IndicatorMode) => void;
+  toggleInteriorLight: () => void;
+  toggleDefog: () => void;
+  toggleSeatBelt: () => void;
+  setTyrePressureTargetPsi: (psi: number) => void;
+  setWinchMount: (mount: WinchMountPoint) => void;
+  setWinchReelIn: (active: boolean) => void;
+  setWinchPayOut: (active: boolean) => void;
+  dispatchWinchCommand: (type: WinchActionCommand['type']) => void;
+  setAudioMuted: (muted: boolean) => void;
+  setAudioVolume: (volume: number) => void;
+  toggleMusicPlay: () => void;
+  setMusicPlaying: (playing: boolean) => void;
+  nextMusicTrack: (totalTracks: number) => void;
+  prevMusicTrack: (totalTracks: number) => void;
+  selectMusicTrack: (index: number) => void;
+  setMusicVolume: (volume: number) => void;
+  toggleMusicPanel: () => void;
+  setMusicPanelOpen: (open: boolean) => void;
+  addCustomMusicTracks: (tracks: CustomMusicTrack[]) => void;
+  setHudCollapsed: (collapsed: boolean) => void;
+  togglePanel: (panel: Exclude<ActivePanelType, 'none'>) => void;
+  openPanel: (panel: ActivePanelType) => void;
+  closePanels: () => void;
+  setTouchControlsOverride: (mode: 'auto' | 'on' | 'off') => void;
+  setServiceZoneHint: (hint: 'none' | 'fuel' | 'garage') => void;
+  triggerRecovery: () => void;
+  triggerHardResetToVillage: () => void;
+  triggerRefuelAndRepair: () => void;
+  triggerRefuelOnly: () => void;
+  triggerRepairOnly: () => void;
+  purchaseFuel: (liters: number, totalCostInr: number) => boolean;
+  purchaseRepair: (component: RepairComponentKey, totalCostInr: number) => boolean;
+  requestFreeWash: () => void;
+  spendMoney: (amountInr: number) => boolean;
+  addMoney: (amountInr: number) => void;
+  addOdometerKm: (deltaKm: number) => void;
+  markLandmarkDiscovered: (landmark: DiscoveryToast) => void;
+  clearRecentDiscovery: () => void;
+  updateTelemetry: (telemetry: VehicleTelemetry) => void;
+  // Phase 14 Actions
+  selectVehicle: (vehicleId: string) => boolean;
+  purchaseVehicle: (vehicleId: string) => { ok: boolean; reason?: string };
+  startMission: (missionId: string) => { ok: boolean; reason?: string };
+  markActiveMissionLoaded: () => void;
+  updateActiveMissionProgress: (deltaSec: number, deltaMudM: number, cargoConditionPct: number) => void;
+  completeActiveMission: () => MissionEarningsBreakdown | null;
+  abandonActiveMission: () => void;
+  dismissEarningsSummary: () => void;
+  clearMissionNotice: () => void;
+  setNearestSignal: (sig: SignalApproachStatus | null) => void;
+  issueTrafficFine: (signalId: string, intersectionName: string, amountInr: number) => void;
+  clearRecentTrafficFine: () => void;
+  setNearbyToll: (toll: ActiveTollProximity | null) => void;
+  setTollBarrierOpen: (plazaId: string, open: boolean) => void;
+  payActiveTollWithMudPay: () => {
+    ok: boolean;
+    reason?: 'no_toll' | 'already_open' | 'insufficient_balance';
+    receipt?: TollTransactionRecord;
+    requiredInr?: number;
+  };
+  setNearAtmZone: (near: boolean) => void;
+  withdrawAtmDriverAdvance: () => { ok: boolean; amountInr?: number; reason?: string };
+  hydrateFromStorage: (data: {
+    vehicleId?: string;
+    odometerKm: number;
+    moneyInr?: number;
+    discoveredLandmarks: string[];
+    timeOfDay: number;
+    weather: WeatherType;
+    cameraMode: string;
+    audioMuted: boolean;
+    audioVolume: number;
+    autoTimeCycle: boolean;
+    touchControlsOverride: 'auto' | 'on' | 'off';
+    graphicsQuality?: GraphicsQuality;
+    lastPosition: [number, number, number] | null;
+    lastYaw: number;
+    vehicleCondition?: PersistedVehicleCondition;
+    career?: PersistedCareerState;
+    customization?: VehicleCustomization;
+    mobileSettings?: MobileControlSettings;
+    displaySettings?: DisplaySettings;
+    analyticsConsent?: AnalyticsConsentStatus;
+  }) => void;
+}
+
+let cmdSeq = 1;
+
+const INITIAL_COMPONENTS = createPristineComponents(30);
+
+const INITIAL_TELEMETRY: VehicleTelemetry = {
+  speedKmh: 0,
+  rpm: 820,
+  maxRpm: 4800,
+  engineTorqueNm: 0,
+  enginePowerKw: 0,
+  gear: 1,
+  transmissionMode: 'auto',
+  isShifting: false,
+  shiftFromGear: 1,
+  shiftTargetGear: 1,
+  shiftProgress: 1,
+  throttle: 0,
+  reverse: 0,
+  brake: 0,
+  clutch: 0,
+  steering: 0,
+  steeringWheelRad: 0,
+  handbrake: false,
+  drivetrain: '4H',
+  diffLock: false,
+  headlightsOn: false,
+  leftHeadlightWorking: true,
+  rightHeadlightWorking: true,
+  indicators: 'off',
+  indicatorBlinkOn: false,
+  wiperMode: 0,
+  engineStatus: 'idle',
+  fuelPct: 100,
+  fuelLiters: 68,
+  fuelCapacityLiters: 68,
+  fuelLeakRateLps: 0,
+  engineTempC: 76,
+  coolantTempC: 72,
+  oilTempC: 74,
+  oilPressureBar: 2.1,
+  isOverheating: false,
+  damagePct: 0,
+  components: INITIAL_COMPONENTS,
+  warnings: {
+    engine: false,
+    overheat: false,
+    brake: false,
+    oil: false,
+    fuelLeak: false,
+    tyre: false,
+    transmission: false,
+  },
+  winch: {
+    attached: false,
+    mount: 'front',
+    anchorId: null,
+    anchorLabel: null,
+    anchorKind: null,
+    anchorPos: null,
+    vehicleAttachPos: [0, 2.5, 16],
+    cableLengthM: 0,
+    currentDistM: 0,
+    maxLengthM: 28,
+    tensionN: 0,
+    reeling: false,
+    payingOut: false,
+    nearbyAnchorCount: 0,
+    nearestAnchorLabel: null,
+    nearestAnchorDistM: null,
+    nearestAnchorPos: null,
+  },
+  cargo: {
+    loaded: false,
+    cargoType: null,
+    cargoWeightKg: 0,
+    trailerAttached: false,
+    conditionPct: 100,
+    shiftLateralM: 0,
+    shiftLongitudinalM: 0,
+    spilledCount: 0,
+    trailerYawRad: 0,
+  },
+  tyrePressureTargetPsi: 30,
+  isFlipped: false,
+  dominantSurface: 'asphalt',
+  mudSinkage: 0,
+  waterDepthM: 0,
+  mudSplashLevel: 0,
+  pitchDeg: 0,
+  rollDeg: 0,
+  headingDeg: 0,
+  position: [0, 2.5, 18],
+  wheels: [
+    {
+      id: 'FL',
+      isGrounded: true,
+      compression: 0.4,
+      surface: 'asphalt',
+      mudDepth: 0,
+      slipRatio: 0,
+      gripFactor: 1,
+      spinVelocity: 0,
+      tyreHealth: 100,
+      tyreWear: 0,
+      tyrePressurePsi: 30,
+      punctured: false,
+      suspensionHealth: 100,
+    },
+    {
+      id: 'FR',
+      isGrounded: true,
+      compression: 0.4,
+      surface: 'asphalt',
+      mudDepth: 0,
+      slipRatio: 0,
+      gripFactor: 1,
+      spinVelocity: 0,
+      tyreHealth: 100,
+      tyreWear: 0,
+      tyrePressurePsi: 30,
+      punctured: false,
+      suspensionHealth: 100,
+    },
+    {
+      id: 'RL',
+      isGrounded: true,
+      compression: 0.4,
+      surface: 'asphalt',
+      mudDepth: 0,
+      slipRatio: 0,
+      gripFactor: 1,
+      spinVelocity: 0,
+      tyreHealth: 100,
+      tyreWear: 0,
+      tyrePressurePsi: 30,
+      punctured: false,
+      suspensionHealth: 100,
+    },
+    {
+      id: 'RR',
+      isGrounded: true,
+      compression: 0.4,
+      surface: 'asphalt',
+      mudDepth: 0,
+      slipRatio: 0,
+      gripFactor: 1,
+      spinVelocity: 0,
+      tyreHealth: 100,
+      tyreWear: 0,
+      tyrePressurePsi: 30,
+      punctured: false,
+      suspensionHealth: 100,
+    },
+  ],
+};
+
+export const useGameStore = create<GameState>((set, get) => ({
+  isPhysicsReady: false,
+  activeRegionId: 'MUD-01',
+  activeVehicleId: 'malabar-4x4-mk1',
+
+  timeOfDay: 10.4,
+  autoTimeCycle: false,
+  weather: 'clear',
+  cameraMode: 'cockpit',
+  chaseZoom: 7.4,
+  graphicsQuality: 'high',
+
+  drivetrain: '4H',
+  transmissionMode: 'auto',
+  diffLock: false,
+  headlightsOn: false,
+  highBeamOn: false,
+  hornActive: false,
+  manualHeadlightOverride: false,
+  engineIgnitionOn: true,
+  wiperMode: 0,
+  indicators: 'off',
+  interiorLightOn: false,
+  defogOn: false,
+  seatBeltOn: true,
+  tyrePressureTargetPsi: 30,
+
+  winchMount: 'front',
+  winchReelIn: false,
+  winchPayOut: false,
+  winchCommand: null,
+
+  isPaused: false,
+  activeInputDevice: 'desktop',
+  navigationTargetId: 'laterite-mud-pit',
+  mobileSettings: { ...DEFAULT_MOBILE_SETTINGS },
+  displaySettings: { ...DEFAULT_DISPLAY_SETTINGS },
+  customization: {
+    ...DEFAULT_VEHICLE_CUSTOMIZATION,
+    ownedCosmetics: [...DEFAULT_VEHICLE_CUSTOMIZATION.ownedCosmetics],
+  },
+  analyticsConsent: 'unset',
+  audioMuted: false,
+  audioVolume: 0.65,
+  musicPlaying: false,
+  musicTrackIndex: 0,
+  musicVolume: 0.55,
+  musicPanelOpen: false,
+  customTracks: [],
+  hudCollapsed: false,
+  activePanel: 'none',
+  touchControlsOverride: 'auto',
+
+  odometerKm: 0,
+  moneyInr: STARTING_MONEY_INR,
+  discoveredLandmarks: ['village-square'],
+  recentDiscovery: null,
+  recoverySignal: 0,
+  hardResetSignal: 0,
+  refuelSignal: 0,
+  repairSignal: 0,
+  serviceCommand: null,
+  serviceZoneHint: 'none',
+  spawnOverride: null,
+  hydratedVehicleCondition: null,
+
+  career: createDefaultCareerState(),
+  nearestSignal: null,
+  recentTrafficFine: null,
+  nearbyToll: null,
+  tollBarriersOpen: { 'toll-nh-west': false, 'toll-nh-east': false },
+  lastTollReceipt: null,
+  nearAtmZone: false,
+  recentEarningsSummary: null,
+  recentMissionNotice: null,
+
+  telemetry: INITIAL_TELEMETRY,
+
+  setPhysicsReady: (ready) => set({ isPhysicsReady: ready }),
+  setTimeOfDay: (hour) =>
+    set((s) => {
+      const normalized = ((hour % 24) + 24) % 24;
+      const autoLights = !s.manualHeadlightOverride
+        ? normalized < 6.3 || normalized > 18.2
+        : s.headlightsOn;
+      return { timeOfDay: normalized, headlightsOn: autoLights };
+    }),
+  setAutoTimeCycle: (enabled) => set({ autoTimeCycle: enabled }),
+  setWeather: (weather) =>
+    set((s) => ({
+      weather,
+      // Auto-engage intermittent wipers when monsoon rain starts if currently off
+      wiperMode: weather === 'rain' && s.wiperMode === 0 ? 2 : s.wiperMode,
+    })),
+  setCameraMode: (cameraMode) => set({ cameraMode: normalizeSavedCamera(cameraMode) }),
+  cycleCameraMode: () =>
+    set((s) => {
+      const idx = VALID_CAMERAS.indexOf(s.cameraMode);
+      return { cameraMode: VALID_CAMERAS[(idx + 1) % VALID_CAMERAS.length] };
+    }),
+  adjustChaseZoom: (delta) =>
+    set((s) => ({
+      chaseZoom: Math.max(4.8, Math.min(12.5, s.chaseZoom + delta)),
+    })),
+  setChaseZoom: (dist) => set({ chaseZoom: Math.max(4.8, Math.min(12.5, dist)) }),
+  setGraphicsQuality: (graphicsQuality) => set({ graphicsQuality }),
+  setDrivetrain: (drivetrain) => set({ drivetrain }),
+  cycleDrivetrain: () =>
+    set((s) => ({
+      drivetrain: s.drivetrain === '2WD' ? '4H' : s.drivetrain === '4H' ? '4L' : '2WD',
+    })),
+  setTransmissionMode: (transmissionMode) => set({ transmissionMode }),
+  toggleTransmissionMode: () =>
+    set((s) => ({
+      transmissionMode: s.transmissionMode === 'auto' ? 'manual' : 'auto',
+    })),
+  toggleDiffLock: () => set((s) => ({ diffLock: !s.diffLock })),
+  toggleHeadlights: () =>
+    set((s) => {
+      const nextLights = !s.headlightsOn;
+      return {
+        headlightsOn: nextLights,
+        highBeamOn: nextLights ? s.highBeamOn : false,
+        manualHeadlightOverride: true,
+      };
+    }),
+  toggleHighBeam: () =>
+    set((s) => {
+      const nextHigh = !s.highBeamOn;
+      return {
+        highBeamOn: nextHigh,
+        headlightsOn: nextHigh ? true : s.headlightsOn,
+        manualHeadlightOverride: true,
+      };
+    }),
+  setHornActive: (hornActive) => set({ hornActive }),
+  setPaused: (isPaused) => set({ isPaused }),
+  togglePaused: () => set((s) => ({ isPaused: !s.isPaused })),
+  setActiveInputDevice: (activeInputDevice) => set({ activeInputDevice }),
+  setNavigationTargetId: (navigationTargetId) => set({ navigationTargetId }),
+  updateMobileSettings: (patch) =>
+    set((s) => ({
+      mobileSettings: { ...s.mobileSettings, ...patch },
+    })),
+  updateDisplaySettings: (patch) =>
+    set((s) => ({
+      displaySettings: { ...s.displaySettings, ...patch },
+    })),
+  setAnalyticsConsent: (analyticsConsent) => set({ analyticsConsent }),
+  purchaseAndEquipCosmetic: (itemId, slot, costInr, hornValue) => {
+    const state = get();
+    const alreadyOwned = state.customization.ownedCosmetics.includes(itemId);
+    const cost = alreadyOwned ? 0 : Math.max(0, Math.round(costInr));
+    if (!alreadyOwned && state.moneyInr < cost) return false;
+
+    set((s) => {
+      const nextOwned = alreadyOwned
+        ? s.customization.ownedCosmetics
+        : [...s.customization.ownedCosmetics, itemId];
+      const nextCustom: VehicleCustomization = {
+        ...s.customization,
+        ownedCosmetics: nextOwned,
+      };
+      if (slot === 'paint') nextCustom.paintId = itemId;
+      else if (slot === 'decal') nextCustom.decalId = itemId;
+      else if (slot === 'rim') nextCustom.rimId = itemId;
+      else if (slot === 'interior') nextCustom.interiorThemeId = itemId;
+      else if (slot === 'horn' && hornValue) nextCustom.hornId = hornValue;
+      else if (slot === 'roofRack') nextCustom.roofRack = true;
+      else if (slot === 'bullbarTrim') nextCustom.bullbarTrim = true;
+
+      return {
+        moneyInr: s.moneyInr - cost,
+        customization: nextCustom,
+      };
+    });
+    return true;
+  },
+  toggleAccessory: (accessory) =>
+    set((s) => ({
+      customization: {
+        ...s.customization,
+        [accessory]: !s.customization[accessory],
+      },
+    })),
+  toggleEngineIgnition: () =>
+    set((s) => ({
+      engineIgnitionOn: !s.engineIgnitionOn,
+    })),
+  setEngineIgnition: (on) => set({ engineIgnitionOn: on }),
+  setWiperMode: (wiperMode) => set({ wiperMode }),
+  cycleWiperMode: () =>
+    set((s) => ({
+      wiperMode: (((s.wiperMode + 1) % 4) as WiperMode),
+    })),
+  toggleIndicator: (side) =>
+    set((s) => ({ indicators: s.indicators === side ? 'off' : side })),
+  setIndicators: (indicators) => set({ indicators }),
+  toggleInteriorLight: () => set((s) => ({ interiorLightOn: !s.interiorLightOn })),
+  toggleDefog: () => set((s) => ({ defogOn: !s.defogOn })),
+  toggleSeatBelt: () => set((s) => ({ seatBeltOn: !s.seatBeltOn })),
+  setTyrePressureTargetPsi: (psi) =>
+    set({ tyrePressureTargetPsi: Math.max(12, Math.min(38, Math.round(psi))) }),
+  setWinchMount: (winchMount) => set({ winchMount }),
+  setWinchReelIn: (winchReelIn) => set({ winchReelIn }),
+  setWinchPayOut: (winchPayOut) => set({ winchPayOut }),
+  dispatchWinchCommand: (type) =>
+    set((s) => ({
+      winchMount:
+        type === 'toggle_mount' ? (s.winchMount === 'front' ? 'rear' : 'front') : s.winchMount,
+      winchCommand: { id: ++cmdSeq, type },
+    })),
+  setAudioMuted: (muted) => set({ audioMuted: muted }),
+  setAudioVolume: (volume) => set({ audioVolume: Math.max(0, Math.min(1, volume)) }),
+  toggleMusicPlay: () => set((s) => ({ musicPlaying: !s.musicPlaying })),
+  setMusicPlaying: (musicPlaying) => set({ musicPlaying }),
+  nextMusicTrack: (totalTracks) =>
+    set((s) => ({
+      musicTrackIndex: totalTracks > 0 ? (s.musicTrackIndex + 1) % totalTracks : 0,
+    })),
+  prevMusicTrack: (totalTracks) =>
+    set((s) => ({
+      musicTrackIndex: totalTracks > 0 ? (s.musicTrackIndex - 1 + totalTracks) % totalTracks : 0,
+    })),
+  selectMusicTrack: (index) => set({ musicTrackIndex: Math.max(0, index), musicPlaying: true }),
+  setMusicVolume: (musicVolume) => set({ musicVolume: Math.max(0, Math.min(1, musicVolume)) }),
+  toggleMusicPanel: () => set((s) => ({ musicPanelOpen: !s.musicPanelOpen })),
+  setMusicPanelOpen: (musicPanelOpen) => set({ musicPanelOpen }),
+  addCustomMusicTracks: (tracks) =>
+    set((s) => ({
+      customTracks: [...s.customTracks, ...tracks],
+      musicTrackIndex: 4 + s.customTracks.length,
+      musicPlaying: true,
+    })),
+  setHudCollapsed: (collapsed) => set({ hudCollapsed: collapsed }),
+  togglePanel: (panel) =>
+    set((s) => ({ activePanel: s.activePanel === panel ? 'none' : panel })),
+  openPanel: (activePanel) => set({ activePanel }),
+  closePanels: () => set({ activePanel: 'none', musicPanelOpen: false }),
+  setTouchControlsOverride: (mode) => set({ touchControlsOverride: mode }),
+  setServiceZoneHint: (serviceZoneHint) => set({ serviceZoneHint }),
+  triggerRecovery: () => set((s) => ({ recoverySignal: s.recoverySignal + 1, engineIgnitionOn: true })),
+  triggerHardResetToVillage: () =>
+    set((s) => ({ hardResetSignal: s.hardResetSignal + 1, engineIgnitionOn: true })),
+  triggerRefuelAndRepair: () =>
+    set((s) => ({
+      refuelSignal: s.refuelSignal + 1,
+      repairSignal: s.repairSignal + 1,
+      engineIgnitionOn: true,
+    })),
+  triggerRefuelOnly: () =>
+    set((s) => ({ refuelSignal: s.refuelSignal + 1, engineIgnitionOn: true })),
+  triggerRepairOnly: () =>
+    set((s) => ({ repairSignal: s.repairSignal + 1, engineIgnitionOn: true })),
+  purchaseFuel: (liters, totalCostInr) => {
+    const cost = Math.max(0, Math.round(totalCostInr));
+    if (liters <= 0.05 || get().moneyInr < cost) return false;
+    set((s) => ({
+      moneyInr: Math.max(0, s.moneyInr - cost),
+      serviceCommand: { id: ++cmdSeq, type: 'refuel_liters', liters },
+      engineIgnitionOn: true,
+    }));
+    return true;
+  },
+  purchaseRepair: (component, totalCostInr) => {
+    const cost = Math.max(0, Math.round(totalCostInr));
+    if (get().moneyInr < cost) return false;
+    set((s) => {
+      const nextBalance = Math.max(0, s.moneyInr - cost);
+      const ledgerEntry: WalletLedgerEntry = {
+        id: `led-${Date.now()}-${++cmdSeq}`,
+        kind: 'service',
+        label: `Repair: ${component}`,
+        amountInr: -cost,
+        balanceAfterInr: nextBalance,
+        timestamp: Date.now(),
+      };
+      return {
+        moneyInr: nextBalance,
+        serviceCommand: { id: ++cmdSeq, type: 'repair_component', component },
+        engineIgnitionOn: true,
+        career: {
+          ...s.career,
+          activeMission: s.career.activeMission
+            ? {
+                ...s.career.activeMission,
+                repairsSpentInr: s.career.activeMission.repairsSpentInr + cost,
+              }
+            : null,
+          walletLedger: [ledgerEntry, ...s.career.walletLedger].slice(0, 100),
+        },
+      };
+    });
+    return true;
+  },
+  requestFreeWash: () =>
+    set({
+      serviceCommand: { id: ++cmdSeq, type: 'wash_only' },
+    }),
+  spendMoney: (amountInr) => {
+    const cost = Math.max(0, Math.round(amountInr));
+    if (get().moneyInr < cost) return false;
+    set((s) => ({ moneyInr: s.moneyInr - cost }));
+    return true;
+  },
+  addMoney: (amountInr) =>
+    set((s) => ({ moneyInr: Math.max(0, Math.round(s.moneyInr + amountInr)) })),
+  addOdometerKm: (deltaKm) =>
+    set((s) => {
+      const nextOdo = s.odometerKm + deltaKm;
+      // Modest honest driving stipend: ₹120 per completed km explored off-road
+      const prevKmInt = Math.floor(s.odometerKm);
+      const nextKmInt = Math.floor(nextOdo);
+      const bonus = nextKmInt > prevKmInt ? (nextKmInt - prevKmInt) * 120 : 0;
+      return {
+        odometerKm: nextOdo,
+        moneyInr: s.moneyInr + bonus,
+      };
+    }),
+  markLandmarkDiscovered: (landmark) =>
+    set((s) => {
+      if (s.discoveredLandmarks.includes(landmark.id)) return s;
+      return {
+        discoveredLandmarks: [...s.discoveredLandmarks, landmark.id],
+        recentDiscovery: landmark,
+        // Discovery bonus ₹1,500 per new MUD-01 landmark
+        moneyInr: s.moneyInr + 1500,
+      };
+    }),
+  clearRecentDiscovery: () => set({ recentDiscovery: null }),
+  updateTelemetry: (telemetry) => set({ telemetry }),
+
+  selectVehicle: (vehicleId) => {
+    const state = get();
+    if (!state.career.unlockedVehicles.includes(vehicleId)) return false;
+    const cfg = getVehicleConfigById(vehicleId);
+    set((s) => ({
+      activeVehicleId: cfg.id,
+      spawnOverride: {
+        position: [s.telemetry.position[0], s.telemetry.position[1] + 0.6, s.telemetry.position[2]],
+        yaw: (-s.telemetry.headingDeg * Math.PI) / 180,
+      },
+      recentMissionNotice: {
+        title: `Vehicle Selected: ${cfg.name}`,
+        detail: `${cfg.massKg} kg · ${cfg.peakTorqueNm} Nm · Toll ₹${cfg.tollFeeInr}`,
+        tone: 'info',
+        ts: Date.now(),
+      },
+    }));
+    return true;
+  },
+
+  purchaseVehicle: (vehicleId) => {
+    const state = get();
+    const cfg = getVehicleConfigById(vehicleId);
+    if (state.career.unlockedVehicles.includes(cfg.id)) {
+      state.selectVehicle(cfg.id);
+      return { ok: true };
+    }
+    if (state.career.level < cfg.requiredLevel) {
+      return { ok: false, reason: `Requires Driver Level ${cfg.requiredLevel}.` };
+    }
+    if (state.moneyInr < cfg.priceInr) {
+      return { ok: false, reason: `Need ₹${cfg.priceInr.toLocaleString('en-IN')} to purchase.` };
+    }
+    const nextBalance = state.moneyInr - cfg.priceInr;
+    const ledgerEntry: WalletLedgerEntry = {
+      id: `led-${Date.now()}-${++cmdSeq}`,
+      kind: 'vehicle_purchase',
+      label: `Purchased ${cfg.name}`,
+      amountInr: -cfg.priceInr,
+      balanceAfterInr: nextBalance,
+      timestamp: Date.now(),
+    };
+    set((s) => ({
+      moneyInr: nextBalance,
+      activeVehicleId: cfg.id,
+      spawnOverride: {
+        position: [s.telemetry.position[0], s.telemetry.position[1] + 0.6, s.telemetry.position[2]],
+        yaw: (-s.telemetry.headingDeg * Math.PI) / 180,
+      },
+      career: {
+        ...s.career,
+        unlockedVehicles: [...s.career.unlockedVehicles, cfg.id],
+        walletLedger: [ledgerEntry, ...s.career.walletLedger].slice(0, 100),
+      },
+      recentMissionNotice: {
+        title: `Unlocked ${cfg.name}`,
+        detail: `Now driving ${cfg.name} (${cfg.cargoCapacityKg} kg capacity).`,
+        tone: 'success',
+        ts: Date.now(),
+      },
+    }));
+    return { ok: true };
+  },
+
+  startMission: (missionId) => {
+    const mission = getMissionById(missionId);
+    if (!mission) return { ok: false, reason: 'Mission not found.' };
+    const state = get();
+    if (state.career.level < mission.requiredLevel) {
+      return { ok: false, reason: `Requires Driver Level ${mission.requiredLevel}.` };
+    }
+    set((s) => ({
+      activePanel: 'none',
+      navigationTargetId: null,
+      career: {
+        ...s.career,
+        activeMission: {
+          missionId: mission.id,
+          phase: 'to_pickup',
+          startedAtMs: Date.now(),
+          elapsedSec: 0,
+          cargoLoaded: false,
+          cargoConditionPct: 100,
+          mudTraversedMeters: 0,
+          tollsPaidCount: 0,
+          tollsPaidInr: 0,
+          finesIncurredInr: 0,
+          repairsSpentInr: 0,
+        },
+      },
+      recentMissionNotice: {
+        title: `Contract Accepted: ${mission.title}`,
+        detail: `Drive to ${mission.pickup.name} to load ${mission.cargoWeightKg} kg cargo.`,
+        tone: 'info',
+        ts: Date.now(),
+      },
+    }));
+    return { ok: true };
+  },
+
+  markActiveMissionLoaded: () =>
+    set((s) => {
+      const active = s.career.activeMission;
+      if (!active || active.cargoLoaded) return s;
+      const mission = getMissionById(active.missionId);
+      return {
+        career: {
+          ...s.career,
+          activeMission: {
+            ...active,
+            phase: 'to_delivery',
+            cargoLoaded: true,
+          },
+        },
+        recentMissionNotice: mission
+          ? {
+              title: `Cargo Loaded (${mission.cargoWeightKg} kg)`,
+              detail: `Deliver to ${mission.delivery.name} via ${mission.muddySectionName}.`,
+              tone: 'success',
+              ts: Date.now(),
+            }
+          : s.recentMissionNotice,
+      };
+    }),
+
+  updateActiveMissionProgress: (deltaSec, deltaMudM, cargoConditionPct) =>
+    set((s) => {
+      const active = s.career.activeMission;
+      if (!active) return s;
+      return {
+        career: {
+          ...s.career,
+          activeMission: {
+            ...active,
+            elapsedSec: active.elapsedSec + deltaSec,
+            mudTraversedMeters: active.mudTraversedMeters + deltaMudM,
+            cargoConditionPct: Math.round(cargoConditionPct),
+          },
+        },
+      };
+    }),
+
+  completeActiveMission: () => {
+    const s = get();
+    const active = s.career.activeMission;
+    if (!active || !active.cargoLoaded) return null;
+    const mission = getMissionById(active.missionId);
+    if (!mission) return null;
+
+    const remainingRatio = Math.max(0, (mission.timeLimitSec - active.elapsedSec) / mission.timeLimitSec);
+    const timeBonusInr = Math.round(mission.baseRewardInr * 0.25 * remainingRatio);
+    const condFactor = Math.max(0, active.cargoConditionPct) / 100;
+    const cargoConditionBonusInr = Math.round(mission.baseRewardInr * 0.2 * condFactor);
+    const cargoPenalty = active.cargoConditionPct < 60 ? Math.round((60 - active.cargoConditionPct) * 28) : 0;
+
+    // Payout added to wallet now (fines, tolls & repairs were already paid live; shown transparently in breakdown)
+    const grossPayoutInr = Math.max(500, mission.baseRewardInr + timeBonusInr + cargoConditionBonusInr - cargoPenalty);
+    const finalNetEarningsInr =
+      grossPayoutInr - active.finesIncurredInr - active.tollsPaidInr - active.repairsSpentInr;
+
+    const xpEarned = Math.round(mission.xpReward * (0.65 + 0.35 * condFactor));
+    const repEarned = Math.max(1, Math.round(mission.reputationReward * condFactor) - (active.finesIncurredInr > 0 ? 3 : 0));
+
+    const breakdown: MissionEarningsBreakdown = {
+      missionId: mission.id,
+      missionTitle: mission.title,
+      baseRewardInr: mission.baseRewardInr,
+      timeBonusInr,
+      cargoConditionBonusInr: cargoConditionBonusInr - cargoPenalty,
+      trafficFinesInr: active.finesIncurredInr,
+      tollExpensesInr: active.tollsPaidInr,
+      repairExpensesInr: active.repairsSpentInr,
+      finalNetEarningsInr,
+      xpEarned,
+      reputationEarned: repEarned,
+      cargoConditionPct: active.cargoConditionPct,
+      elapsedSec: Math.round(active.elapsedSec),
+      mudTraversed: active.mudTraversedMeters >= 4,
+      completedAt: Date.now(),
+    };
+
+    const nextBalance = s.moneyInr + grossPayoutInr;
+    const nextXp = s.career.xp + xpEarned;
+    const nextLevel = getLevelFromXp(nextXp);
+    const ledgerEntry: WalletLedgerEntry = {
+      id: `led-${Date.now()}-${++cmdSeq}`,
+      kind: 'mission_reward',
+      label: `Delivery: ${mission.title}`,
+      amountInr: grossPayoutInr,
+      balanceAfterInr: nextBalance,
+      timestamp: Date.now(),
+    };
+
+    set({
+      moneyInr: nextBalance,
+      recentEarningsSummary: breakdown,
+      career: {
+        ...s.career,
+        xp: nextXp,
+        level: nextLevel,
+        reputation: Math.max(0, Math.min(100, s.career.reputation + repEarned)),
+        completedMissionIds: Array.from(new Set([...s.career.completedMissionIds, mission.id])),
+        activeMission: null,
+        deliveryRecords: [breakdown, ...s.career.deliveryRecords].slice(0, 60),
+        walletLedger: [ledgerEntry, ...s.career.walletLedger].slice(0, 100),
+      },
+    });
+    return breakdown;
+  },
+
+  abandonActiveMission: () =>
+    set((s) => ({
+      career: {
+        ...s.career,
+        activeMission: null,
+      },
+      recentMissionNotice: {
+        title: 'Contract Abandoned',
+        detail: 'Cargo unloaded. You can select another contract anytime.',
+        tone: 'warn',
+        ts: Date.now(),
+      },
+    })),
+
+  dismissEarningsSummary: () => set({ recentEarningsSummary: null }),
+  clearMissionNotice: () => set({ recentMissionNotice: null }),
+
+  setNearestSignal: (nearestSignal) => set({ nearestSignal }),
+
+  issueTrafficFine: (signalId, intersectionName, amountInr) =>
+    set((s) => {
+      const fine = Math.max(0, Math.round(amountInr));
+      const nextBalance = Math.max(0, s.moneyInr - fine);
+      const now = Date.now();
+      const fineRec: TrafficFineRecord = {
+        id: `fine-${now}-${++cmdSeq}`,
+        signalId,
+        intersectionName,
+        reason: 'Red Light Violation',
+        amountInr: fine,
+        balanceAfterInr: nextBalance,
+        timestamp: now,
+      };
+      const ledgerEntry: WalletLedgerEntry = {
+        id: `led-${now}-${++cmdSeq}`,
+        kind: 'fine',
+        label: `Red Light Fine · ${intersectionName}`,
+        amountInr: -fine,
+        balanceAfterInr: nextBalance,
+        timestamp: now,
+      };
+      return {
+        moneyInr: nextBalance,
+        recentTrafficFine: { intersectionName, amountInr: fine, ts: now },
+        career: {
+          ...s.career,
+          reputation: Math.max(0, s.career.reputation - 4),
+          activeMission: s.career.activeMission
+            ? {
+                ...s.career.activeMission,
+                finesIncurredInr: s.career.activeMission.finesIncurredInr + fine,
+              }
+            : null,
+          trafficFines: [fineRec, ...s.career.trafficFines].slice(0, 60),
+          walletLedger: [ledgerEntry, ...s.career.walletLedger].slice(0, 100),
+        },
+      };
+    }),
+
+  clearRecentTrafficFine: () => set({ recentTrafficFine: null }),
+
+  setNearbyToll: (nearbyToll) => set({ nearbyToll }),
+
+  setTollBarrierOpen: (plazaId, open) =>
+    set((s) => {
+      if (Boolean(s.tollBarriersOpen[plazaId]) === open) return s;
+      return {
+        tollBarriersOpen: {
+          ...s.tollBarriersOpen,
+          [plazaId]: open,
+        },
+      };
+    }),
+
+  payActiveTollWithMudPay: () => {
+    const s = get();
+    const toll = s.nearbyToll;
+    if (!toll) return { ok: false, reason: 'no_toll' };
+    if (s.tollBarriersOpen[toll.plazaId]) return { ok: false, reason: 'already_open' };
+    if (s.moneyInr < toll.feeInr) {
+      return { ok: false, reason: 'insufficient_balance', requiredInr: toll.feeInr };
+    }
+
+    const cfg = getVehicleConfigById(s.activeVehicleId);
+    const now = Date.now();
+    const nextBalance = s.moneyInr - toll.feeInr;
+    const receiptNo = `MP-${String(now).slice(-6)}-${Math.floor(100 + Math.random() * 899)}`;
+    const receipt: TollTransactionRecord = {
+      id: `toll-${now}-${++cmdSeq}`,
+      receiptNo,
+      plazaId: toll.plazaId,
+      plazaName: toll.plazaName,
+      vehicleId: cfg.id,
+      vehicleCategory: cfg.category,
+      amountInr: toll.feeInr,
+      balanceAfterInr: nextBalance,
+      timestamp: now,
+    };
+    const ledgerEntry: WalletLedgerEntry = {
+      id: `led-${now}-${++cmdSeq}`,
+      kind: 'toll',
+      label: `Toll · ${toll.plazaName}`,
+      amountInr: -toll.feeInr,
+      balanceAfterInr: nextBalance,
+      receiptNo,
+      timestamp: now,
+    };
+
+    set({
+      moneyInr: nextBalance,
+      lastTollReceipt: receipt,
+      tollBarriersOpen: {
+        ...s.tollBarriersOpen,
+        [toll.plazaId]: true,
+      },
+      nearbyToll: { ...toll, barrierOpen: true },
+      career: {
+        ...s.career,
+        activeMission: s.career.activeMission
+          ? {
+              ...s.career.activeMission,
+              tollsPaidCount: s.career.activeMission.tollsPaidCount + 1,
+              tollsPaidInr: s.career.activeMission.tollsPaidInr + toll.feeInr,
+            }
+          : null,
+        tollTransactions: [receipt, ...s.career.tollTransactions].slice(0, 60),
+        walletLedger: [ledgerEntry, ...s.career.walletLedger].slice(0, 100),
+      },
+    });
+    return { ok: true, receipt };
+  },
+
+  setNearAtmZone: (nearAtmZone) => set({ nearAtmZone }),
+
+  withdrawAtmDriverAdvance: () => {
+    const s = get();
+    const now = Date.now();
+    const cooldownMs = 90_000;
+    if (s.moneyInr >= 2500 && now - s.career.atmLastGrantAt < cooldownMs) {
+      return {
+        ok: false,
+        reason: 'Wallet already has sufficient funds. Wait 90s between ATM advances.',
+      };
+    }
+    const amountInr = 1500;
+    const nextBalance = s.moneyInr + amountInr;
+    const ledgerEntry: WalletLedgerEntry = {
+      id: `led-${now}-${++cmdSeq}`,
+      kind: 'atm_withdrawal',
+      label: 'Kerala Grameen ATM Driver Advance',
+      amountInr,
+      balanceAfterInr: nextBalance,
+      timestamp: now,
+    };
+    set({
+      moneyInr: nextBalance,
+      career: {
+        ...s.career,
+        atmLastGrantAt: now,
+        walletLedger: [ledgerEntry, ...s.career.walletLedger].slice(0, 100),
+      },
+      recentMissionNotice: {
+        title: 'ATM Cash Withdrawn (+₹1,500)',
+        detail: `New MudPay wallet balance: ₹${nextBalance.toLocaleString('en-IN')}.`,
+        tone: 'success',
+        ts: now,
+      },
+    });
+    return { ok: true, amountInr };
+  },
+
+  hydrateFromStorage: (data) =>
+    set({
+      activeVehicleId: data.vehicleId ? getVehicleConfigById(data.vehicleId).id : 'malabar-4x4-mk1',
+      odometerKm: data.odometerKm,
+      moneyInr: typeof data.moneyInr === 'number' ? data.moneyInr : STARTING_MONEY_INR,
+      discoveredLandmarks: data.discoveredLandmarks,
+      timeOfDay: data.timeOfDay,
+      weather: data.weather,
+      cameraMode: normalizeSavedCamera(data.cameraMode),
+      audioMuted: data.audioMuted,
+      audioVolume: data.audioVolume,
+      autoTimeCycle: data.autoTimeCycle,
+      touchControlsOverride: data.touchControlsOverride,
+      graphicsQuality: data.graphicsQuality ?? 'high',
+      headlightsOn: data.timeOfDay < 6.3 || data.timeOfDay > 18.2,
+      tyrePressureTargetPsi: data.vehicleCondition?.tyrePressureTargetPsi ?? 30,
+      hydratedVehicleCondition: data.vehicleCondition ?? null,
+      career: data.career
+        ? {
+            ...createDefaultCareerState(),
+            ...data.career,
+            unlockedVehicles: Array.from(
+              new Set(['malabar-4x4-mk1', ...(data.career.unlockedVehicles ?? [])])
+            ),
+          }
+        : createDefaultCareerState(),
+      customization: data.customization
+        ? {
+            ...DEFAULT_VEHICLE_CUSTOMIZATION,
+            ...data.customization,
+            ownedCosmetics: Array.from(
+              new Set([
+                ...DEFAULT_VEHICLE_CUSTOMIZATION.ownedCosmetics,
+                ...(data.customization.ownedCosmetics ?? []),
+              ])
+            ),
+          }
+        : {
+            ...DEFAULT_VEHICLE_CUSTOMIZATION,
+            ownedCosmetics: [...DEFAULT_VEHICLE_CUSTOMIZATION.ownedCosmetics],
+          },
+      mobileSettings: data.mobileSettings
+        ? { ...DEFAULT_MOBILE_SETTINGS, ...data.mobileSettings }
+        : { ...DEFAULT_MOBILE_SETTINGS },
+      displaySettings: data.displaySettings
+        ? { ...DEFAULT_DISPLAY_SETTINGS, ...data.displaySettings }
+        : { ...DEFAULT_DISPLAY_SETTINGS },
+      analyticsConsent: data.analyticsConsent ?? 'unset',
+      spawnOverride: data.lastPosition
+        ? { position: data.lastPosition, yaw: data.lastYaw }
+        : null,
+    }),
+}));
+

@@ -1,0 +1,1346 @@
+import { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  BarChart3,
+  CheckCircle2,
+  CreditCard,
+  Edit3,
+  Globe,
+  Image as ImageIcon,
+  Lock,
+  LogOut,
+  Megaphone,
+  Package,
+  Plus,
+  Save,
+  ShieldAlert,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import type {
+  AnalyticsSummary,
+  BillboardAdRecord,
+  BillboardLocationId,
+  GameReleaseRecord,
+  ReleasePlatform,
+  SiteConfig,
+} from '../types/platform';
+import { BILLBOARD_SLOTS } from '../world/roadNetwork';
+
+interface AdminDashboardProps {
+  onNavigate: (path: string) => void;
+}
+
+type AdminTab = 'releases' | 'ads' | 'website' | 'monetization' | 'analytics';
+
+export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
+  const [authStatus, setAuthStatus] = useState<{
+    loading: boolean;
+    bootstrapRequired: boolean;
+    authMode: string;
+  }>({ loading: true, bootstrapRequired: false, authMode: 'loading' });
+
+  // Signed Bearer token kept strictly in React memory (never persisted to localStorage)
+  const [token, setToken] = useState<string | null>(null);
+  const [passcodeInput, setPasscodeInput] = useState('');
+  const [confirmPasscode, setConfirmPasscode] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+
+  const [tab, setTab] = useState<AdminTab>('releases');
+  const [releases, setReleases] = useState<GameReleaseRecord[]>([]);
+  const [billboardAds, setBillboardAds] = useState<BillboardAdRecord[]>([]);
+  const [siteConfig, setSiteConfig] = useState<SiteConfig | null>(null);
+  const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const nextMonthIso = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+
+  // Road Advertising form state
+  const [editingAdId, setEditingAdId] = useState<string | null>(null);
+  const [uploadingAdImage, setUploadingAdImage] = useState(false);
+  const [adForm, setAdForm] = useState<{
+    title: string;
+    advertiserName: string;
+    locationId: BillboardLocationId;
+    imageFilename: string;
+    imageUrl: string;
+    imageWidth: number;
+    imageHeight: number;
+    imageMime: 'image/jpeg' | 'image/png' | 'image/webp';
+    fileSizeBytes: number;
+    startDate: string;
+    endDate: string;
+    active: boolean;
+  }>({
+    title: '',
+    advertiserName: '',
+    locationId: 'bb-toll-west',
+    imageFilename: '',
+    imageUrl: '',
+    imageWidth: 0,
+    imageHeight: 0,
+    imageMime: 'image/png',
+    fileSizeBytes: 0,
+    startDate: todayIso,
+    endDate: nextMonthIso,
+    active: true,
+  });
+
+  // New release form state
+  const [newRel, setNewRel] = useState<{
+    version: string;
+    platform: ReleasePlatform;
+    fileType: string;
+    downloadUrl: string;
+    fileSize: string;
+    minRequirements: string;
+    changelog: string;
+    verified: boolean;
+  }>({
+    version: '0.14.0',
+    platform: 'android_apk',
+    fileType: 'APK',
+    downloadUrl: '',
+    fileSize: '',
+    minRequirements: 'Android 7.0 (API 24)+',
+    changelog: '',
+    verified: false,
+  });
+
+  useEffect(() => {
+    fetch('/api/admin/status')
+      .then((r) => r.json())
+      .then((data: { bootstrapRequired?: boolean; authMode?: string }) => {
+        setAuthStatus({
+          loading: false,
+          bootstrapRequired: Boolean(data.bootstrapRequired),
+          authMode: data.authMode || 'claimed_passcode',
+        });
+      })
+      .catch(() => {
+        setAuthStatus({ loading: false, bootstrapRequired: false, authMode: 'error' });
+      });
+  }, []);
+
+  const fetchAdminData = async (bearer: string) => {
+    const headers = { Authorization: `Bearer ${bearer}` };
+    const [relRes, cfgRes, anaRes, adsRes] = await Promise.all([
+      fetch('/api/admin/releases', { headers }),
+      fetch('/api/site-config'),
+      fetch('/api/admin/analytics', { headers }),
+      fetch('/api/admin/ads', { headers }),
+    ]);
+    if (relRes.status === 401 || anaRes.status === 401 || adsRes.status === 401) {
+      setToken(null);
+      setAuthError('Session expired. Please sign in again.');
+      return;
+    }
+    const relJson = (await relRes.json()) as { releases?: GameReleaseRecord[] };
+    const cfgJson = (await cfgRes.json()) as SiteConfig;
+    const anaJson = (await anaRes.json()) as { analytics?: AnalyticsSummary };
+    const adsJson = (await adsRes.json()) as { ads?: BillboardAdRecord[] };
+    setReleases(relJson.releases ?? []);
+    setSiteConfig(cfgJson);
+    setAnalytics(anaJson.analytics ?? null);
+    setBillboardAds(adsJson.ads ?? []);
+  };
+
+  const handleBootstrap = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    if (passcodeInput.length < 10) {
+      setAuthError('Owner passcode must be at least 10 characters.');
+      return;
+    }
+    if (passcodeInput !== confirmPasscode) {
+      setAuthError('Passcodes do not match.');
+      return;
+    }
+    setAuthBusy(true);
+    try {
+      const res = await fetch('/api/admin/bootstrap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode: passcodeInput }),
+      });
+      const data = (await res.json()) as { token?: string; error?: string };
+      if (!res.ok || !data.token) {
+        setAuthError(data.error || 'Initialization failed.');
+      } else {
+        setToken(data.token);
+        setPasscodeInput('');
+        setConfirmPasscode('');
+        setAuthStatus({ loading: false, bootstrapRequired: false, authMode: 'claimed_passcode' });
+        await fetchAdminData(data.token);
+      }
+    } catch {
+      setAuthError('Network error during admin initialization.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    setAuthBusy(true);
+    try {
+      const res = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode: passcodeInput }),
+      });
+      const data = (await res.json()) as { token?: string; error?: string };
+      if (!res.ok || !data.token) {
+        setAuthError(data.error || 'Invalid owner passcode.');
+      } else {
+        setToken(data.token);
+        setPasscodeInput('');
+        await fetchAdminData(data.token);
+      }
+    } catch {
+      setAuthError('Network error during sign-in.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    if (token) {
+      await fetch('/api/admin/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {});
+    }
+    setToken(null);
+  };
+
+  const handleCreateRelease = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token) return;
+    setStatusMessage(null);
+    const res = await fetch('/api/admin/releases', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(newRel),
+    });
+    const data = (await res.json()) as { release?: GameReleaseRecord; error?: string };
+    if (!res.ok) {
+      setStatusMessage(data.error || 'Could not create release.');
+      return;
+    }
+    setStatusMessage('Release record created.');
+    setNewRel({ ...newRel, downloadUrl: '', changelog: '', verified: false });
+    await fetchAdminData(token);
+  };
+
+  const handleToggleVerified = async (rel: GameReleaseRecord) => {
+    if (!token) return;
+    const res = await fetch(`/api/admin/releases/${rel.id}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ verified: !rel.verified }),
+    });
+    const data = (await res.json()) as { error?: string };
+    if (!res.ok) {
+      setStatusMessage(data.error || 'Update failed.');
+      return;
+    }
+    setStatusMessage(
+      !rel.verified && !rel.downloadUrl
+        ? 'Cannot mark verified without a valid public https:// download URL.'
+        : 'Release verification status updated.'
+    );
+    await fetchAdminData(token);
+  };
+
+  const handleDeleteRelease = async (id: string) => {
+    if (!token) return;
+    await fetch(`/api/admin/releases/${id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    setStatusMessage('Release deleted.');
+    await fetchAdminData(token);
+  };
+
+  const handleSaveSiteConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token || !siteConfig) return;
+    const res = await fetch('/api/admin/site-config', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(siteConfig),
+    });
+    if (res.ok) {
+      setStatusMessage('Official website configuration saved.');
+      await fetchAdminData(token);
+    } else {
+      setStatusMessage('Failed to save website configuration.');
+    }
+  };
+
+  const resetAdForm = () => {
+    setEditingAdId(null);
+    setAdForm({
+      title: '',
+      advertiserName: '',
+      locationId: 'bb-toll-west',
+      imageFilename: '',
+      imageUrl: '',
+      imageWidth: 0,
+      imageHeight: 0,
+      imageMime: 'image/png',
+      fileSizeBytes: 0,
+      startDate: todayIso,
+      endDate: nextMonthIso,
+      active: true,
+    });
+  };
+
+  const handleAdImageFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !token) return;
+    setStatusMessage(null);
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setStatusMessage('Unsupported file type. Upload a JPG, PNG, or WebP billboard image.');
+      return;
+    }
+    if (file.size > 3 * 1024 * 1024) {
+      setStatusMessage('Image exceeds maximum 3 MB file size limit.');
+      return;
+    }
+    setUploadingAdImage(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Could not read file.'));
+        reader.readAsDataURL(file);
+      });
+
+      const res = await fetch('/api/admin/ads/upload', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ dataUrl }),
+      });
+      const json = (await res.json()) as {
+        filename?: string;
+        imageUrl?: string;
+        width?: number;
+        height?: number;
+        mime?: 'image/jpeg' | 'image/png' | 'image/webp';
+        fileSizeBytes?: number;
+        error?: string;
+      };
+      if (!res.ok || !json.filename || !json.imageUrl) {
+        setStatusMessage(json.error || 'Image upload validation failed.');
+      } else {
+        setAdForm((prev) => ({
+          ...prev,
+          imageFilename: json.filename!,
+          imageUrl: json.imageUrl!,
+          imageWidth: json.width ?? 0,
+          imageHeight: json.height ?? 0,
+          imageMime: json.mime ?? 'image/png',
+          fileSizeBytes: json.fileSizeBytes ?? file.size,
+        }));
+        setStatusMessage(
+          `Uploaded & verified ${json.width}×${json.height} ${json.mime} (${Math.round((json.fileSizeBytes ?? file.size) / 1024)} KB).`
+        );
+      }
+    } catch {
+      setStatusMessage('Network error while uploading billboard image.');
+    } finally {
+      setUploadingAdImage(false);
+    }
+  };
+
+  const handleSaveBillboardAd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token) return;
+    setStatusMessage(null);
+    if (!adForm.imageFilename || !adForm.imageUrl) {
+      setStatusMessage('Please upload a validated JPG, PNG, or WebP billboard image first.');
+      return;
+    }
+    const url = editingAdId ? `/api/admin/ads/${editingAdId}` : '/api/admin/ads';
+    const method = editingAdId ? 'PUT' : 'POST';
+    const res = await fetch(url, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(adForm),
+    });
+    const data = (await res.json()) as { ad?: BillboardAdRecord; error?: string };
+    if (!res.ok) {
+      setStatusMessage(data.error || 'Failed to save billboard campaign.');
+      return;
+    }
+    setStatusMessage(editingAdId ? 'Billboard campaign updated.' : 'Billboard campaign published.');
+    resetAdForm();
+    await fetchAdminData(token);
+    window.dispatchEvent(new Event('mudlands-ads-updated'));
+  };
+
+  const handleToggleAdActive = async (ad: BillboardAdRecord) => {
+    if (!token) return;
+    const res = await fetch(`/api/admin/ads/${ad.id}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ active: !ad.active }),
+    });
+    if (res.ok) {
+      setStatusMessage(`Campaign "${ad.title}" ${!ad.active ? 'activated' : 'paused'}.`);
+      await fetchAdminData(token);
+      window.dispatchEvent(new Event('mudlands-ads-updated'));
+    }
+  };
+
+  const handleEditAd = (ad: BillboardAdRecord) => {
+    setEditingAdId(ad.id);
+    setAdForm({
+      title: ad.title,
+      advertiserName: ad.advertiserName,
+      locationId: ad.locationId,
+      imageFilename: ad.imageFilename,
+      imageUrl: ad.imageUrl,
+      imageWidth: ad.imageWidth,
+      imageHeight: ad.imageHeight,
+      imageMime: ad.imageMime,
+      fileSizeBytes: ad.fileSizeBytes,
+      startDate: ad.startDate,
+      endDate: ad.endDate,
+      active: ad.active,
+    });
+    setStatusMessage(`Editing campaign "${ad.title}".`);
+  };
+
+  const handleDeleteAd = async (id: string) => {
+    if (!token) return;
+    const res = await fetch(`/api/admin/ads/${id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (res.ok) {
+      if (editingAdId === id) resetAdForm();
+      setStatusMessage('Billboard campaign and image removed.');
+      await fetchAdminData(token);
+      window.dispatchEvent(new Event('mudlands-ads-updated'));
+    }
+  };
+
+  if (authStatus.loading) {
+    return (
+      <div className="fixed inset-0 bg-[#0b0d10] text-zinc-300 flex items-center justify-center font-mono text-xs">
+        Checking owner admin authentication status...
+      </div>
+    );
+  }
+
+  // Unauthenticated gate (Bootstrap first-run claim OR Passcode Login)
+  if (!token) {
+    return (
+      <div className="fixed inset-0 overflow-y-auto touch-pan-y select-text bg-[#0b0d10] text-zinc-100 flex items-center justify-center p-5">
+        <div className="w-full max-w-md bg-[#12151b] border border-white/15 rounded-md p-6 sm:p-8 space-y-6">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => onNavigate('/')}
+              className="text-xs font-mono text-zinc-400 hover:text-white flex items-center gap-1.5"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 text-orange-400" />
+              <span>Website</span>
+            </button>
+            <span className="font-mono text-[11px] uppercase text-orange-400 flex items-center gap-1">
+              <Lock className="w-3 h-3" />
+              <span>Owner Only</span>
+            </span>
+          </div>
+
+          <div>
+            <h1 className="font-display text-2xl font-bold tracking-wider text-white">
+              MUDLANDS ADMIN
+            </h1>
+            <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
+              {authStatus.bootstrapRequired
+                ? 'First-run setup: Set your owner passcode (minimum 10 characters). It is stored as a salted scrypt hash on the server.'
+                : 'Sign in with your server-verified owner passcode to manage releases, creator profile, monetization, and analytics.'}
+            </p>
+          </div>
+
+          {authError && (
+            <div className="p-3 rounded bg-red-500/15 border border-red-500/45 text-xs text-red-200">
+              {authError}
+            </div>
+          )}
+
+          {authStatus.bootstrapRequired ? (
+            <form onSubmit={(e) => void handleBootstrap(e)} className="space-y-4">
+              <label className="block space-y-1.5">
+                <span className="text-xs font-mono text-zinc-300">New Owner Passcode</span>
+                <input
+                  type="password"
+                  value={passcodeInput}
+                  onChange={(e) => setPasscodeInput(e.target.value)}
+                  minLength={10}
+                  required
+                  placeholder="At least 10 characters"
+                  className="w-full px-3.5 py-2.5 rounded bg-[#0c0f14] border border-white/15 text-sm text-white focus:border-orange-500 outline-none"
+                />
+              </label>
+              <label className="block space-y-1.5">
+                <span className="text-xs font-mono text-zinc-300">Confirm Passcode</span>
+                <input
+                  type="password"
+                  value={confirmPasscode}
+                  onChange={(e) => setConfirmPasscode(e.target.value)}
+                  minLength={10}
+                  required
+                  placeholder="Re-enter passcode"
+                  className="w-full px-3.5 py-2.5 rounded bg-[#0c0f14] border border-white/15 text-sm text-white focus:border-orange-500 outline-none"
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={authBusy}
+                className="w-full py-2.5 rounded bg-orange-500 hover:bg-orange-400 text-zinc-950 font-display text-xs font-bold tracking-wider uppercase"
+              >
+                {authBusy ? 'Initializing...' : 'Initialize Owner Admin'}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={(e) => void handleLogin(e)} className="space-y-4">
+              <label className="block space-y-1.5">
+                <span className="text-xs font-mono text-zinc-300">Owner Passcode</span>
+                <input
+                  type="password"
+                  value={passcodeInput}
+                  onChange={(e) => setPasscodeInput(e.target.value)}
+                  required
+                  placeholder="Enter server passcode"
+                  className="w-full px-3.5 py-2.5 rounded bg-[#0c0f14] border border-white/15 text-sm text-white focus:border-orange-500 outline-none"
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={authBusy}
+                className="w-full py-2.5 rounded bg-orange-500 hover:bg-orange-400 text-zinc-950 font-display text-xs font-bold tracking-wider uppercase"
+              >
+                {authBusy ? 'Verifying...' : 'Sign In'}
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="fixed inset-0 overflow-y-auto touch-pan-y select-text bg-[#0b0d10] text-zinc-100 font-sans">
+      <header className="sticky top-0 z-20 border-b border-white/10 bg-[#0d1015]/95 backdrop-blur-md">
+        <div className="max-w-6xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => onNavigate('/')}
+              className="text-xs font-mono text-zinc-400 hover:text-white flex items-center gap-1.5"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 text-orange-400" />
+              <span>Website</span>
+            </button>
+            <h1 className="font-display text-base font-bold tracking-[0.14em] text-white">
+              MUDLANDS OWNER DASHBOARD
+            </h1>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            className="px-3 py-1.5 rounded bg-white/8 hover:bg-white/15 text-xs font-mono text-zinc-200 flex items-center gap-1.5"
+          >
+            <LogOut className="w-3.5 h-3.5 text-orange-400" />
+            <span>Sign Out</span>
+          </button>
+        </div>
+      </header>
+
+      <div className="max-w-6xl mx-auto px-5 sm:px-8 py-8 space-y-6">
+        {/* Tabs */}
+        <div className="flex items-center gap-2 border-b border-white/10 pb-3 overflow-x-auto">
+          {(
+            [
+              { id: 'releases', label: 'Releases & Downloads', icon: Package },
+              { id: 'ads', label: `Road Advertising (${billboardAds.length})`, icon: Megaphone },
+              { id: 'website', label: 'Website & Creator', icon: Globe },
+              { id: 'monetization', label: 'Monetization & Billing', icon: CreditCard },
+              { id: 'analytics', label: 'Anonymous Analytics', icon: BarChart3 },
+            ] as const
+          ).map((t) => {
+            const Icon = t.icon;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`px-4 py-2 rounded text-xs font-display font-bold tracking-wider flex items-center gap-2 whitespace-nowrap ${
+                  tab === t.id
+                    ? 'bg-orange-500 text-zinc-950'
+                    : 'bg-[#12151b] text-zinc-300 border border-white/10 hover:text-white'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {statusMessage && (
+          <div className="p-3.5 rounded bg-orange-500/12 border border-orange-500/35 text-xs text-orange-200">
+            {statusMessage}
+          </div>
+        )}
+
+        {/* TAB 1: RELEASES */}
+        {tab === 'releases' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <form
+              onSubmit={(e) => void handleCreateRelease(e)}
+              className="lg:col-span-5 bg-[#12151b] border border-white/10 rounded p-5 space-y-3.5 h-fit"
+            >
+              <h2 className="font-display text-sm font-bold tracking-wider uppercase text-white flex items-center gap-1.5">
+                <Plus className="w-4 h-4 text-orange-400" />
+                <span>Add Release Package</span>
+              </h2>
+              <p className="text-xs text-zinc-400">
+                Public download buttons only activate when a valid public <code>https://</code> URL is provided and <strong>Verified</strong> is checked.
+              </p>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-mono text-zinc-400">Version</span>
+                  <input
+                    value={newRel.version}
+                    onChange={(e) => setNewRel({ ...newRel, version: e.target.value })}
+                    required
+                    className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-xs text-white"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-mono text-zinc-400">Platform</span>
+                  <select
+                    value={newRel.platform}
+                    onChange={(e) =>
+                      setNewRel({ ...newRel, platform: e.target.value as ReleasePlatform })
+                    }
+                    className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-xs text-white"
+                  >
+                    <option value="android_apk">Android APK</option>
+                    <option value="android_aab">Android Play Store AAB</option>
+                    <option value="windows_exe">Windows NSIS (.exe)</option>
+                    <option value="windows_msi">Windows MSI (.msi)</option>
+                    <option value="windows_portable">Windows Portable (.zip)</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-mono text-zinc-400">File Type</span>
+                  <input
+                    value={newRel.fileType}
+                    onChange={(e) => setNewRel({ ...newRel, fileType: e.target.value })}
+                    className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-xs text-white"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-mono text-zinc-400">File Size</span>
+                  <input
+                    value={newRel.fileSize}
+                    onChange={(e) => setNewRel({ ...newRel, fileSize: e.target.value })}
+                    placeholder="e.g. 64 MB"
+                    className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-xs text-white"
+                  />
+                </label>
+              </div>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-mono text-zinc-400">Signed HTTPS Download URL</span>
+                <input
+                  value={newRel.downloadUrl}
+                  onChange={(e) => setNewRel({ ...newRel, downloadUrl: e.target.value })}
+                  placeholder="https://releases.yourdomain.com/mudlands-0.13.0.apk"
+                  className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-xs text-white"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-mono text-zinc-400">Minimum Requirements</span>
+                <input
+                  value={newRel.minRequirements}
+                  onChange={(e) => setNewRel({ ...newRel, minRequirements: e.target.value })}
+                  className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-xs text-white"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-mono text-zinc-400">Changelog Notes</span>
+                <textarea
+                  rows={3}
+                  value={newRel.changelog}
+                  onChange={(e) => setNewRel({ ...newRel, changelog: e.target.value })}
+                  className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-xs text-white"
+                />
+              </label>
+
+              <label className="flex items-center gap-2 text-xs text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={newRel.verified}
+                  onChange={(e) => setNewRel({ ...newRel, verified: e.target.checked })}
+                  className="accent-orange-500"
+                />
+                <span>Mark package as verified & activate public download</span>
+              </label>
+
+              <button
+                type="submit"
+                className="w-full py-2.5 rounded bg-orange-500 hover:bg-orange-400 text-zinc-950 font-display text-xs font-bold tracking-wider uppercase"
+              >
+                Save Release Record
+              </button>
+            </form>
+
+            <div className="lg:col-span-7 space-y-3">
+              {releases.map((rel) => (
+                <div
+                  key={rel.id}
+                  className="p-4 rounded bg-[#12151b] border border-white/10 space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="font-display text-base font-bold text-white">
+                        v{rel.version} · {rel.platform.toUpperCase()} ({rel.fileType})
+                      </p>
+                      <p className="text-xs font-mono text-zinc-400">
+                        {rel.releaseDate} · {rel.fileSize}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleVerified(rel)}
+                        className={`px-2.5 py-1 rounded text-[11px] font-mono border flex items-center gap-1 ${
+                          rel.downloadable
+                            ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                            : 'bg-zinc-800 border-white/15 text-zinc-300'
+                        }`}
+                      >
+                        {rel.downloadable ? (
+                          <>
+                            <CheckCircle2 className="w-3 h-3" /> Verified Public
+                          </>
+                        ) : (
+                          <>
+                            <ShieldAlert className="w-3 h-3 text-amber-400" /> Unverified
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteRelease(rel.id)}
+                        aria-label="Delete Release"
+                        className="p-1.5 rounded bg-red-500/15 hover:bg-red-500/25 text-red-300"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-xs text-zinc-300">{rel.changelog}</p>
+                  <p className="text-[11px] font-mono text-zinc-500 break-all">
+                    URL: {rel.downloadUrl || '(No verified URL uploaded)'}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: ADMIN-CONTROLLED ROAD ADVERTISING */}
+        {tab === 'ads' && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              {/* Upload & Campaign Form */}
+              <form
+                onSubmit={(e) => void handleSaveBillboardAd(e)}
+                className="lg:col-span-5 bg-[#12151b] border border-white/10 rounded p-5 space-y-3.5 h-fit"
+              >
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display text-sm font-bold tracking-wider uppercase text-white flex items-center gap-1.5">
+                    <Megaphone className="w-4 h-4 text-orange-400" />
+                    <span>
+                      {editingAdId ? 'Edit Billboard Campaign' : 'New Roadside Billboard Ad'}
+                    </span>
+                  </h2>
+                  {editingAdId && (
+                    <button
+                      type="button"
+                      onClick={resetAdForm}
+                      className="text-[11px] font-mono text-zinc-400 hover:text-white underline"
+                    >
+                      Cancel Edit
+                    </button>
+                  )}
+                </div>
+
+                <p className="text-xs text-zinc-400">
+                  Upload real JPG, PNG, or WebP artwork (max 3 MB, 100×60 to 4096×4096 px). Images are stored on the server disk and streamed live to 3D billboards in MUD-01.
+                </p>
+
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-mono text-zinc-400">
+                    Billboard Artwork File (JPG / PNG / WebP)
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <label className="flex-1 cursor-pointer px-3 py-2.5 rounded bg-[#0c0f14] border border-dashed border-orange-500/50 hover:border-orange-400 text-xs text-zinc-200 flex items-center justify-center gap-2">
+                      <Upload className="w-4 h-4 text-orange-400" />
+                      <span>
+                        {uploadingAdImage
+                          ? 'Validating & Uploading...'
+                          : adForm.imageFilename
+                            ? `Replace Image (${adForm.imageWidth}×${adForm.imageHeight})`
+                            : 'Choose Billboard Image'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={(e) => void handleAdImageFileSelect(e)}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-mono text-zinc-400">Ad Title</span>
+                  <input
+                    value={adForm.title}
+                    onChange={(e) => setAdForm({ ...adForm, title: e.target.value })}
+                    required
+                    placeholder="e.g. Malabar Spices Highway Campaign"
+                    className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-xs text-white"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-mono text-zinc-400">
+                    Advertiser / Business Name
+                  </span>
+                  <input
+                    value={adForm.advertiserName}
+                    onChange={(e) => setAdForm({ ...adForm, advertiserName: e.target.value })}
+                    required
+                    placeholder="e.g. Wayanad Estate Co."
+                    className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-xs text-white"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-mono text-zinc-400">
+                    3D Billboard Location
+                  </span>
+                  <select
+                    value={adForm.locationId}
+                    onChange={(e) =>
+                      setAdForm({
+                        ...adForm,
+                        locationId: e.target.value as BillboardLocationId,
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-xs text-white"
+                  >
+                    {BILLBOARD_SLOTS.map((slot) => (
+                      <option key={slot.id} value={slot.id}>
+                        {slot.name} ({slot.roadLabel})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-mono text-zinc-400">Start Date</span>
+                    <input
+                      type="date"
+                      value={adForm.startDate}
+                      onChange={(e) => setAdForm({ ...adForm, startDate: e.target.value })}
+                      required
+                      className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-xs text-white"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-mono text-zinc-400">End Date</span>
+                    <input
+                      type="date"
+                      value={adForm.endDate}
+                      onChange={(e) => setAdForm({ ...adForm, endDate: e.target.value })}
+                      required
+                      className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-xs text-white"
+                    />
+                  </label>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs text-zinc-300">
+                  <input
+                    type="checkbox"
+                    checked={adForm.active}
+                    onChange={(e) => setAdForm({ ...adForm, active: e.target.checked })}
+                    className="accent-orange-500"
+                  />
+                  <span>Active (display live on 3D billboard during scheduled dates)</span>
+                </label>
+
+                <button
+                  type="submit"
+                  disabled={uploadingAdImage}
+                  className="w-full py-2.5 rounded bg-orange-500 hover:bg-orange-400 text-zinc-950 font-display text-xs font-bold tracking-wider uppercase"
+                >
+                  {editingAdId ? 'Update Billboard Campaign' : 'Publish Billboard Ad'}
+                </button>
+              </form>
+
+              {/* Live 16:9 Roadside Billboard Preview + Campaign Cards */}
+              <div className="lg:col-span-7 space-y-4">
+                <div className="rounded bg-[#12151b] border border-white/10 p-4 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-mono uppercase text-orange-400 flex items-center gap-1.5">
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      <span>Roadside Billboard Preview (2:1 Gantry)</span>
+                    </span>
+                    <span className="font-mono text-[11px] text-zinc-400">
+                      {BILLBOARD_SLOTS.find((s) => s.id === adForm.locationId)?.name}
+                    </span>
+                  </div>
+                  <div className="relative aspect-[2/1] w-full rounded bg-[#0a0d12] border-4 border-zinc-700 overflow-hidden flex items-center justify-center">
+                    {adForm.imageUrl ? (
+                      <img
+                        src={adForm.imageUrl}
+                        alt={adForm.title || 'Billboard preview'}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="text-center space-y-1 px-4">
+                        <p className="font-display text-lg font-bold tracking-widest text-zinc-400">
+                          AD SPACE AVAILABLE
+                        </p>
+                        <p className="text-[11px] font-mono text-zinc-500">
+                          Upload a JPG, PNG, or WebP image to preview on this Kerala highway board.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Managed Campaigns List */}
+                <div className="space-y-3">
+                  {billboardAds.length === 0 ? (
+                    <div className="p-6 rounded bg-[#12151b] border border-white/10 text-center text-xs text-zinc-400">
+                      No road billboard campaigns configured yet. All 6 roadside boards currently display neutral &ldquo;AD SPACE AVAILABLE&rdquo; signage.
+                    </div>
+                  ) : (
+                    billboardAds.map((ad) => {
+                      const slot = BILLBOARD_SLOTS.find((s) => s.id === ad.locationId);
+                      const liveNow =
+                        ad.active && ad.startDate <= todayIso && ad.endDate >= todayIso;
+                      const expired = ad.endDate < todayIso;
+                      return (
+                        <div
+                          key={ad.id}
+                          className="p-3.5 rounded bg-[#12151b] border border-white/10 flex flex-col sm:flex-row items-start gap-3.5"
+                        >
+                          <img
+                            src={ad.imageUrl}
+                            alt={ad.title}
+                            className="w-full sm:w-36 h-20 object-cover rounded border border-white/15 bg-black shrink-0"
+                          />
+                          <div className="flex-1 min-w-0 space-y-1">
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <p className="font-display text-sm font-bold text-white">
+                                  {ad.title}
+                                </p>
+                                <p className="text-xs text-zinc-400">
+                                  {ad.advertiserName} · {slot?.name ?? ad.locationId}
+                                </p>
+                              </div>
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-mono uppercase shrink-0 ${
+                                  liveNow
+                                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                    : expired
+                                      ? 'bg-red-500/15 text-red-300 border border-red-500/35'
+                                      : 'bg-zinc-800 text-zinc-300 border border-white/15'
+                                }`}
+                              >
+                                {liveNow ? 'LIVE IN-GAME' : expired ? 'EXPIRED' : ad.active ? 'SCHEDULED' : 'PAUSED'}
+                              </span>
+                            </div>
+                            <p className="text-[11px] font-mono text-zinc-400">
+                              {ad.startDate} → {ad.endDate} · {ad.imageWidth}×{ad.imageHeight} ·{' '}
+                              <span className="text-amber-300 font-semibold">
+                                {ad.impressions} real views
+                              </span>
+                            </p>
+                            <div className="flex items-center gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleAdActive(ad)}
+                                className="px-2.5 py-1 rounded bg-white/8 hover:bg-white/15 text-[11px] font-mono text-zinc-200"
+                              >
+                                {ad.active ? 'Disable' : 'Enable'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleEditAd(ad)}
+                                className="px-2.5 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 text-[11px] font-mono text-sky-300 flex items-center gap-1"
+                              >
+                                <Edit3 className="w-3 h-3" /> Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteAd(ad.id)}
+                                className="px-2.5 py-1 rounded bg-red-500/15 hover:bg-red-500/25 text-[11px] font-mono text-red-300 flex items-center gap-1"
+                              >
+                                <Trash2 className="w-3 h-3" /> Delete
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Real Measured Advertising Analytics Table */}
+            <div className="rounded bg-[#12151b] border border-white/10 p-5 space-y-3">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <h3 className="font-display text-sm font-bold uppercase tracking-wider text-white">
+                  Road Advertising Analytics (Strictly Real Measured Impressions)
+                </h3>
+                <span className="text-[11px] font-mono text-zinc-400">
+                  Total Measured Views:{' '}
+                  <strong className="text-emerald-400">
+                    {billboardAds.reduce((sum, a) => sum + a.impressions, 0)}
+                  </strong>
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs font-mono">
+                  <thead>
+                    <tr className="border-b border-white/10 text-zinc-400">
+                      <th className="py-2 pr-3">Ad Name</th>
+                      <th className="py-2 pr-3">Advertiser</th>
+                      <th className="py-2 pr-3">Billboard Location</th>
+                      <th className="py-2 pr-3">Display Period</th>
+                      <th className="py-2 pr-3">Status</th>
+                      <th className="py-2 text-right">Impressions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {billboardAds.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-4 text-center text-zinc-500">
+                          No campaigns yet. Impressions increment only when a player drives past a live 3D billboard.
+                        </td>
+                      </tr>
+                    ) : (
+                      billboardAds.map((ad) => {
+                        const slot = BILLBOARD_SLOTS.find((s) => s.id === ad.locationId);
+                        const liveNow =
+                          ad.active && ad.startDate <= todayIso && ad.endDate >= todayIso;
+                        const expired = ad.endDate < todayIso;
+                        return (
+                          <tr key={ad.id} className="border-b border-white/5 text-zinc-200">
+                            <td className="py-2 pr-3 font-sans font-semibold text-white">
+                              {ad.title}
+                            </td>
+                            <td className="py-2 pr-3">{ad.advertiserName}</td>
+                            <td className="py-2 pr-3">{slot?.name ?? ad.locationId}</td>
+                            <td className="py-2 pr-3">
+                              {ad.startDate} → {ad.endDate}
+                            </td>
+                            <td className="py-2 pr-3">
+                              {liveNow ? 'LIVE' : expired ? 'EXPIRED' : ad.active ? 'SCHEDULED' : 'PAUSED'}
+                            </td>
+                            <td className="py-2 text-right font-bold text-amber-300">
+                              {ad.impressions}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: WEBSITE & CREATOR PROFILE */}
+        {tab === 'website' && siteConfig && (
+          <form
+            onSubmit={(e) => void handleSaveSiteConfig(e)}
+            className="bg-[#12151b] border border-white/10 rounded p-6 space-y-5"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-base font-bold text-white uppercase tracking-wider">
+                Creator Profile (Rifad) & Public Site Content
+              </h2>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded bg-orange-500 hover:bg-orange-400 text-zinc-950 font-display text-xs font-bold tracking-wider flex items-center gap-1.5"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>Save Changes</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <label className="block space-y-1">
+                <span className="text-xs font-mono text-zinc-400">Creator Name</span>
+                <input
+                  value={siteConfig.creator.name}
+                  onChange={(e) =>
+                    setSiteConfig({
+                      ...siteConfig,
+                      creator: { ...siteConfig.creator, name: e.target.value },
+                    })
+                  }
+                  className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-sm text-white"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-mono text-zinc-400">Current Public Version</span>
+                <input
+                  value={siteConfig.currentVersion}
+                  onChange={(e) =>
+                    setSiteConfig({ ...siteConfig, currentVersion: e.target.value })
+                  }
+                  className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-sm text-white"
+                />
+              </label>
+            </div>
+
+            <label className="block space-y-1">
+              <span className="text-xs font-mono text-zinc-400">Creator Introduction</span>
+              <textarea
+                rows={3}
+                value={siteConfig.creator.intro}
+                onChange={(e) =>
+                  setSiteConfig({
+                    ...siteConfig,
+                    creator: { ...siteConfig.creator, intro: e.target.value },
+                  })
+                }
+                className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-sm text-white"
+              />
+            </label>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <label className="block space-y-1">
+                <span className="text-xs font-mono text-zinc-400">Vision for MUDLANDS</span>
+                <textarea
+                  rows={3}
+                  value={siteConfig.creator.vision}
+                  onChange={(e) =>
+                    setSiteConfig({
+                      ...siteConfig,
+                      creator: { ...siteConfig.creator, vision: e.target.value },
+                    })
+                  }
+                  className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-sm text-white"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-mono text-zinc-400">Development Journey</span>
+                <textarea
+                  rows={3}
+                  value={siteConfig.creator.journey}
+                  onChange={(e) =>
+                    setSiteConfig({
+                      ...siteConfig,
+                      creator: { ...siteConfig.creator, journey: e.target.value },
+                    })
+                  }
+                  className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-sm text-white"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <label className="block space-y-1">
+                <span className="text-xs font-mono text-zinc-400">Optional Contact Email</span>
+                <input
+                  value={siteConfig.creator.contactEmail}
+                  onChange={(e) =>
+                    setSiteConfig({
+                      ...siteConfig,
+                      creator: { ...siteConfig.creator, contactEmail: e.target.value },
+                    })
+                  }
+                  placeholder="Leave blank to hide"
+                  className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-sm text-white"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-mono text-zinc-400">Optional Creator Photo HTTPS URL</span>
+                <input
+                  value={siteConfig.creator.photoUrl}
+                  onChange={(e) =>
+                    setSiteConfig({
+                      ...siteConfig,
+                      creator: { ...siteConfig.creator, photoUrl: e.target.value },
+                    })
+                  }
+                  placeholder="https://..."
+                  className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-sm text-white"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-mono text-zinc-400">Optional Trailer HTTPS URL</span>
+                <input
+                  value={siteConfig.trailerEmbedUrl}
+                  onChange={(e) =>
+                    setSiteConfig({ ...siteConfig, trailerEmbedUrl: e.target.value })
+                  }
+                  placeholder="Leave blank for Coming Soon"
+                  className="w-full px-3 py-2 rounded bg-[#0c0f14] border border-white/12 text-sm text-white"
+                />
+              </label>
+            </div>
+          </form>
+        )}
+
+        {/* TAB 3: MONETIZATION STATUS */}
+        {tab === 'monetization' && siteConfig && (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div className="p-5 rounded bg-[#12151b] border border-white/10 space-y-2">
+              <p className="font-mono text-xs text-zinc-400 uppercase">Stripe (Web / Windows)</p>
+              <p className="font-display text-xl font-bold text-white">
+                {siteConfig.monetization.stripeConfigured ? 'Key Detected' : 'Not Configured'}
+              </p>
+              <p className="text-xs text-zinc-400">
+                Set <code>STRIPE_SECRET_KEY</code> and <code>STRIPE_WEBHOOK_SECRET</code> on the server to enable verified checkout.
+              </p>
+            </div>
+            <div className="p-5 rounded bg-[#12151b] border border-white/10 space-y-2">
+              <p className="font-mono text-xs text-zinc-400 uppercase">Google Play Billing (Android)</p>
+              <p className="font-display text-xl font-bold text-white">
+                {siteConfig.monetization.googlePlayConfigured ? 'Key Detected' : 'Not Configured'}
+              </p>
+              <p className="text-xs text-zinc-400">
+                Set <code>GOOGLE_PLAY_SERVICE_ACCOUNT_JSON</code> on the server for receipt validation.
+              </p>
+            </div>
+            <div className="p-5 rounded bg-[#12151b] border border-white/10 space-y-2">
+              <p className="font-mono text-xs text-zinc-400 uppercase">Rewarded Ads SDK</p>
+              <p className="font-display text-xl font-bold text-white">
+                {siteConfig.monetization.adMobUnitIdConfigured ? 'Unit ID Set' : 'Inactive'}
+              </p>
+              <p className="text-xs text-zinc-400">
+                Set <code>ADMOB_ANDROID_APP_ID</code> and attach the official AdMob / Unity Ads SDK in Android Studio.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 4: ANONYMOUS ANALYTICS */}
+        {tab === 'analytics' && analytics && (
+          <div className="space-y-5">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              <div className="p-4 rounded bg-[#12151b] border border-white/10">
+                <p className="text-xs font-mono text-zinc-400">OPT-IN SESSIONS</p>
+                <p className="font-display text-3xl font-bold text-white mt-1 tabular-nums">
+                  {analytics.totalSessions}
+                </p>
+              </div>
+              <div className="p-4 rounded bg-[#12151b] border border-white/10">
+                <p className="text-xs font-mono text-zinc-400">TOTAL MINUTES</p>
+                <p className="font-display text-3xl font-bold text-white mt-1 tabular-nums">
+                  {analytics.totalSessionMinutes.toFixed(1)}
+                </p>
+              </div>
+              <div className="p-4 rounded bg-[#12151b] border border-white/10">
+                <p className="text-xs font-mono text-zinc-400">DOWNLOAD CLICKS</p>
+                <p className="font-display text-3xl font-bold text-white mt-1 tabular-nums">
+                  {Object.values(analytics.downloadClicks).reduce((a, b) => a + b, 0)}
+                </p>
+              </div>
+              <div className="p-4 rounded bg-[#12151b] border border-white/10">
+                <p className="text-xs font-mono text-zinc-400">VERIFIED REVENUE</p>
+                <p className="font-display text-3xl font-bold text-emerald-400 mt-1 tabular-nums">
+                  ₹{analytics.verifiedRevenueInr}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="p-4 rounded bg-[#12151b] border border-white/10 space-y-2">
+                <p className="text-xs font-mono text-orange-400 uppercase">Cosmetic Popularity</p>
+                {Object.keys(analytics.cosmeticEquips).length === 0 ? (
+                  <p className="text-xs text-zinc-500">No opt-in cosmetic events recorded yet.</p>
+                ) : (
+                  <ul className="space-y-1 text-xs font-mono">
+                    {Object.entries(analytics.cosmeticEquips).map(([k, v]) => (
+                      <li key={k} className="flex justify-between text-zinc-300">
+                        <span>{k}</span>
+                        <span className="text-orange-400">{v}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="p-4 rounded bg-[#12151b] border border-white/10 space-y-2">
+                <p className="text-xs font-mono text-orange-400 uppercase">Download Channel Interest</p>
+                {Object.keys(analytics.downloadClicks).length === 0 ? (
+                  <p className="text-xs text-zinc-500">No opt-in download clicks recorded yet.</p>
+                ) : (
+                  <ul className="space-y-1 text-xs font-mono">
+                    {Object.entries(analytics.downloadClicks).map(([k, v]) => (
+                      <li key={k} className="flex justify-between text-zinc-300">
+                        <span>{k}</span>
+                        <span className="text-orange-400">{v}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

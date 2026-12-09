@@ -1,0 +1,2 @@
+-keep class com.rifad.mudlands.** { *; }
+-keep class com.getcapacitor.** { *; }

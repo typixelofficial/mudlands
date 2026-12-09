@@ -1,0 +1,49 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "MUDLANDS",
+  "version": "0.13.0",
+  "identifier": "com.rifad.mudlands",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:3000/play",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "MUDLANDS — Offroad. Explore. Conquer.",
+        "width": 1280,
+        "height": 720,
+        "minWidth": 960,
+        "minHeight": 540,
+        "resizable": true,
+        "fullscreen": false,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "msi"],
+    "publisher": "Rifad",
+    "shortDescription": "MUDLANDS — Realistic 3D Off-Road Driving Simulator",
+    "longDescription": "Realistic 3D off-road driving simulator inspired by Kerala landscapes with Rapier3D four-wheel suspension physics, 12 terrain surface types, monsoon weather, and detailed right-hand-drive cabin immersion.",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false
+      },
+      "wix": {
+        "language": "en-US"
+      },
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      }
+    }
+  }
+}

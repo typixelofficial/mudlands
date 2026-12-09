@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/mudlands_accent</item>
+        <item name="colorPrimaryDark">@color/mudlands_bg</item>
+        <item name="colorAccent">@color/mudlands_accent</item>
+        <item name="android:windowBackground">@color/mudlands_bg</item>
+    </style>
+
+    <style name="AppTheme.NoActionBarLaunch" parent="AppTheme">
+        <item name="android:background">@drawable/splash</item>
+        <item name="android:windowFullscreen">true</item>
+    </style>
+</resources>

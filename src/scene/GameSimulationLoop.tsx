@@ -1,0 +1,883 @@
+import { useEffect, useMemo, useRef } from 'react';
+import * as THREE from 'three';
+import { useFrame, useThree } from '@react-three/fiber';
+import { RapierVehicleSimulation } from '../physics/rapierVehicle';
+import { getVehicleConfigById } from '../physics/vehicleConfig';
+import { inputManager } from '../input/inputManager';
+import { soundEngine } from '../audio/soundEngine';
+import { cabinMusicPlayer } from '../audio/musicPlayer';
+import { useGameStore } from '../store/useGameStore';
+import { getTerrainHeight, type WorldPropLayout } from '../world/terrain';
+import { MUD01_LANDMARKS } from '../world/regions';
+import { ATM_LOCATION } from '../world/roadNetwork';
+import {
+  NpcTrafficController,
+  checkPlayerTrafficSignal,
+  evaluateAllTrafficSignals,
+} from '../world/trafficSystem';
+import { evaluateTollPlazaProximity } from '../world/tollSystem';
+import { getMissionById } from '../world/missions';
+import { JeepModel, type JeepModelHandle } from './JeepModel';
+import { TireTrackSystem, type TireTrackHandle } from './TireTrackSystem';
+import { WinchAndRecoveryVisuals, type WinchVisualsHandle } from './WinchAndRecoveryVisuals';
+import { TrafficAndNpcSystem, type TrafficAndNpcHandle } from './TrafficAndNpcSystem';
+import { detectSoftwareGl } from './detectSoftwareGl';
+
+interface GameSimulationLoopProps {
+  propsLayout: WorldPropLayout;
+  vehiclePosRef: React.MutableRefObject<THREE.Vector3>;
+}
+
+// Reusable scratch vectors & math objects (zero per-frame GC)
+const _camPivot = new THREE.Vector3();
+const _camDesired = new THREE.Vector3();
+const _camLookAt = new THREE.Vector3();
+const _smoothLookAt = new THREE.Vector3();
+const _rayDir = new THREE.Vector3();
+const _forward = new THREE.Vector3();
+const _right = new THREE.Vector3();
+const _up = new THREE.Vector3();
+const _prevPos = new THREE.Vector3();
+const _localEye = new THREE.Vector3();
+const _localLook = new THREE.Vector3();
+const _headQuat = new THREE.Quaternion();
+const _headEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _mirrorPos = new THREE.Vector3();
+const _mirrorTarget = new THREE.Vector3();
+const _defaultUp = new THREE.Vector3(0, 1, 0);
+
+export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulationLoopProps) {
+  const { camera, gl, scene } = useThree();
+  const isSoftwareGl = useMemo(() => detectSoftwareGl(), []);
+
+  const jeepRef = useRef<JeepModelHandle>(null);
+  const tireTracksRef = useRef<TireTrackHandle>(null);
+  const winchVisualsRef = useRef<WinchVisualsHandle>(null);
+  const trafficVisualsRef = useRef<TrafficAndNpcHandle>(null);
+  const npcControllerRef = useRef<NpcTrafficController>(new NpcTrafficController());
+  const redLightCooldownRef = useRef<Map<string, number>>(new Map());
+  const prevTrafficPosRef = useRef<{ x: number; z: number } | null>(null);
+  const simRef = useRef<RapierVehicleSimulation | null>(null);
+  const readyRef = useRef(false);
+  const hudTimerRef = useRef(0);
+  const mirrorFrameCountRef = useRef(0);
+  const mirrorBoundRef = useRef(false);
+  const lastRecoveryRef = useRef(0);
+  const lastHardResetRef = useRef(0);
+  const lastRefuelRef = useRef(0);
+  const lastRepairRef = useRef(0);
+  const lastWinchCmdIdRef = useRef(0);
+  const lastServiceCmdIdRef = useRef(0);
+  const hasPrevPosRef = useRef(false);
+  const mudAccumRef = useRef(0);
+
+  // Live Rear-View Mirror RenderTarget (GPU-only, 256x96, horizontally mirrored)
+  const { mirrorRT, mirrorCam } = useMemo(() => {
+    const rt = new THREE.WebGLRenderTarget(256, 96, {
+      depthBuffer: true,
+      stencilBuffer: false,
+    });
+    rt.texture.colorSpace = THREE.SRGBColorSpace;
+    rt.texture.wrapS = THREE.RepeatWrapping;
+    rt.texture.repeat.x = -1;
+    rt.texture.offset.x = 1;
+    const cam = new THREE.PerspectiveCamera(44, 256 / 96, 0.25, 220);
+    return { mirrorRT: rt, mirrorCam: cam };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      mirrorRT.dispose();
+    };
+  }, [mirrorRT]);
+
+  // Smooth third-person & cockpit head inertia state
+  const camDynamicRef = useRef({
+    steerLead: 0,
+    accelOffset: 0,
+    collisionDist: 7.4,
+    cockpitHeave: 0,
+    cockpitLongInertia: 0,
+    cockpitLatInertia: 0,
+  });
+
+  // Third-Person Vehicle View optional mouse-drag orbit glance (auto-recenters when driving!)
+  const chaseOrbitRef = useRef({
+    yawOffset: 0,
+    pitchOffset: 0,
+    dragging: false,
+    lastX: 0,
+    lastY: 0,
+    idleSec: 0,
+  });
+
+  // First-person Driver Cockpit mouse-drag head look (mirrors, pedals, cabin, double-click recenter)
+  const cockpitLookRef = useRef({
+    yaw: 0,
+    pitch: 0,
+    dragging: false,
+    lastX: 0,
+    lastY: 0,
+    idleSec: 0,
+  });
+
+  const activeVehicleId = useGameStore((s) => s.activeVehicleId);
+  const activeMission = useGameStore((s) => s.career.activeMission);
+  const tollBarriersOpen = useGameStore((s) => s.tollBarriersOpen);
+  const recoverySignal = useGameStore((s) => s.recoverySignal);
+  const hardResetSignal = useGameStore((s) => s.hardResetSignal);
+  const refuelSignal = useGameStore((s) => s.refuelSignal);
+  const repairSignal = useGameStore((s) => s.repairSignal);
+  const winchCommand = useGameStore((s) => s.winchCommand);
+  const serviceCommand = useGameStore((s) => s.serviceCommand);
+  const audioMuted = useGameStore((s) => s.audioMuted);
+  const audioVolume = useGameStore((s) => s.audioVolume);
+  const isPaused = useGameStore((s) => s.isPaused);
+  const hornActive = useGameStore((s) => s.hornActive);
+  const hornId = useGameStore((s) => s.customization.hornId);
+  const fpsAccumRef = useRef(0);
+
+  // Sync physical Rapier3D toll barrier colliders whenever a toll is paid or auto-closed
+  useEffect(() => {
+    if (!simRef.current) return;
+    for (const [plazaId, isOpen] of Object.entries(tollBarriersOpen)) {
+      simRef.current.setTollBarrierOpen(plazaId, Boolean(isOpen));
+    }
+  }, [tollBarriersOpen]);
+
+  // Sync active mission cargo mass & articulated trailer to Rapier physics
+  useEffect(() => {
+    if (!simRef.current) return;
+    if (!activeMission) {
+      simRef.current.setCargoLoad(false, null, 0, false, 100);
+      return;
+    }
+    const def = getMissionById(activeMission.missionId);
+    if (!def) return;
+    simRef.current.setCargoLoad(
+      activeMission.cargoLoaded,
+      def.cargoType,
+      def.cargoWeightKg,
+      def.requiresTrailer,
+      activeMission.cargoConditionPct
+    );
+  }, [activeMission?.missionId, activeMission?.cargoLoaded]);
+
+  useEffect(() => {
+    soundEngine.setMuteAndVolume(audioMuted, audioVolume);
+  }, [audioMuted, audioVolume]);
+
+  useEffect(() => {
+    soundEngine.setPaused(isPaused);
+  }, [isPaused]);
+
+  useEffect(() => {
+    soundEngine.setHorn(hornActive && !isPaused, hornId);
+  }, [hornActive, hornId, isPaused]);
+
+  useEffect(() => {
+    inputManager.setDeviceListener((dev) => {
+      useGameStore.getState().setActiveInputDevice(dev);
+    });
+    return () => inputManager.setDeviceListener(null);
+  }, []);
+
+  useEffect(() => {
+    if (recoverySignal > lastRecoveryRef.current) {
+      lastRecoveryRef.current = recoverySignal;
+      simRef.current?.recover(false);
+    }
+  }, [recoverySignal]);
+
+  useEffect(() => {
+    if (hardResetSignal > lastHardResetRef.current) {
+      lastHardResetRef.current = hardResetSignal;
+      simRef.current?.recover(true);
+    }
+  }, [hardResetSignal]);
+
+  useEffect(() => {
+    if (winchCommand && winchCommand.id > lastWinchCmdIdRef.current) {
+      lastWinchCmdIdRef.current = winchCommand.id;
+      const mount = useGameStore.getState().winchMount;
+      simRef.current?.executeWinchCommand(winchCommand.type, mount);
+    }
+  }, [winchCommand]);
+
+  useEffect(() => {
+    if (serviceCommand && serviceCommand.id > lastServiceCmdIdRef.current) {
+      lastServiceCmdIdRef.current = serviceCommand.id;
+      if (serviceCommand.type === 'refuel_liters' && serviceCommand.liters) {
+        simRef.current?.refuelLiters(serviceCommand.liters);
+      } else if (serviceCommand.type === 'repair_component' && serviceCommand.component) {
+        simRef.current?.repairComponent(serviceCommand.component);
+      } else if (serviceCommand.type === 'wash_only') {
+        simRef.current?.washVehicle();
+      }
+    }
+  }, [serviceCommand]);
+
+  useEffect(() => {
+    const doRefuel = refuelSignal > lastRefuelRef.current;
+    const doRepair = repairSignal > lastRepairRef.current;
+    if (doRefuel && doRepair) {
+      lastRefuelRef.current = refuelSignal;
+      lastRepairRef.current = repairSignal;
+      simRef.current?.refuelAndRepair();
+    } else if (doRefuel) {
+      lastRefuelRef.current = refuelSignal;
+      simRef.current?.refuelOnly();
+    } else if (doRepair) {
+      lastRepairRef.current = repairSignal;
+      simRef.current?.repairOnly();
+    }
+  }, [refuelSignal, repairSignal]);
+
+  // Pointer drag (Cockpit Head Look + Third-Person Glance) & Scroll Wheel Zoom (Third-Person)
+  useEffect(() => {
+    const dom = gl.domElement;
+
+    const onDown = (e: PointerEvent) => {
+      const mode = useGameStore.getState().cameraMode;
+      if (mode === 'chase') {
+        chaseOrbitRef.current.dragging = true;
+        chaseOrbitRef.current.lastX = e.clientX;
+        chaseOrbitRef.current.lastY = e.clientY;
+        chaseOrbitRef.current.idleSec = 0;
+      } else {
+        cockpitLookRef.current.dragging = true;
+        cockpitLookRef.current.lastX = e.clientX;
+        cockpitLookRef.current.lastY = e.clientY;
+        cockpitLookRef.current.idleSec = 0;
+      }
+    };
+
+    const onMove = (e: PointerEvent) => {
+      const sens = useGameStore.getState().mobileSettings.cameraSensitivity;
+      if (chaseOrbitRef.current.dragging) {
+        const dx = e.clientX - chaseOrbitRef.current.lastX;
+        const dy = e.clientY - chaseOrbitRef.current.lastY;
+        chaseOrbitRef.current.lastX = e.clientX;
+        chaseOrbitRef.current.lastY = e.clientY;
+        chaseOrbitRef.current.idleSec = 0;
+        chaseOrbitRef.current.yawOffset -= dx * 0.0055 * sens;
+        chaseOrbitRef.current.pitchOffset = THREE.MathUtils.clamp(
+          chaseOrbitRef.current.pitchOffset + dy * 0.004 * sens,
+          -0.25,
+          0.68
+        );
+      } else if (cockpitLookRef.current.dragging) {
+        const dx = e.clientX - cockpitLookRef.current.lastX;
+        const dy = e.clientY - cockpitLookRef.current.lastY;
+        cockpitLookRef.current.lastX = e.clientX;
+        cockpitLookRef.current.lastY = e.clientY;
+        cockpitLookRef.current.idleSec = 0;
+        // Allow looking ±75° left/right (side mirrors/door) and -54°..+24° pitch (pedals/boots/roof)
+        cockpitLookRef.current.yaw = THREE.MathUtils.clamp(
+          cockpitLookRef.current.yaw - dx * 0.0045 * sens,
+          -1.31,
+          1.31
+        );
+        cockpitLookRef.current.pitch = THREE.MathUtils.clamp(
+          cockpitLookRef.current.pitch - dy * 0.004 * sens,
+          -0.95,
+          0.42
+        );
+      }
+    };
+
+    const onUp = () => {
+      chaseOrbitRef.current.dragging = false;
+      cockpitLookRef.current.dragging = false;
+    };
+
+    const onDblClick = () => {
+      cockpitLookRef.current.yaw = 0;
+      cockpitLookRef.current.pitch = 0;
+      chaseOrbitRef.current.yawOffset = 0;
+      chaseOrbitRef.current.pitchOffset = 0;
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      const mode = useGameStore.getState().cameraMode;
+      if (mode === 'chase') {
+        useGameStore.getState().adjustChaseZoom(e.deltaY * 0.0045);
+      }
+    };
+
+    dom.addEventListener('pointerdown', onDown);
+    dom.addEventListener('dblclick', onDblClick);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    dom.addEventListener('wheel', onWheel, { passive: true });
+    return () => {
+      dom.removeEventListener('pointerdown', onDown);
+      dom.removeEventListener('dblclick', onDblClick);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      dom.removeEventListener('wheel', onWheel);
+    };
+  }, [gl]);
+
+  // Initialize Rapier3D vehicle physics world (re-initializes cleanly when switching vehicles)
+  useEffect(() => {
+    let cancelled = false;
+    const vehicleConfig = getVehicleConfigById(activeVehicleId);
+    const sim = new RapierVehicleSimulation(vehicleConfig);
+    simRef.current = sim;
+    inputManager.attach();
+
+    const storeInit = useGameStore.getState();
+    const spawnOverride = storeInit.spawnOverride;
+    const hydratedCondition = storeInit.hydratedVehicleCondition;
+
+    sim
+      .init(propsLayout, spawnOverride, hydratedCondition)
+      .then(() => {
+        if (cancelled) return;
+        readyRef.current = true;
+        useGameStore.getState().setPhysicsReady(true);
+
+        // Apply active mission cargo load & toll barrier states immediately after init
+        const st = useGameStore.getState();
+        for (const [plazaId, isOpen] of Object.entries(st.tollBarriersOpen)) {
+          sim.setTollBarrierOpen(plazaId, Boolean(isOpen));
+        }
+        if (st.career.activeMission) {
+          const mDef = getMissionById(st.career.activeMission.missionId);
+          if (mDef) {
+            sim.setCargoLoad(
+              st.career.activeMission.cargoLoaded,
+              mDef.cargoType,
+              mDef.cargoWeightKg,
+              mDef.requiresTrailer,
+              st.career.activeMission.cargoConditionPct
+            );
+          }
+        }
+
+        const frame = sim.frameState;
+        const state = useGameStore.getState();
+        vehiclePosRef.current.copy(frame.position);
+
+        if (state.cameraMode === 'cockpit') {
+          // Calibrated Wide Driver Cockpit Eye [0.24, 1.03, 0.45] framing rearview mirror, GPS screen, single wheel & OLED cluster
+          _localEye.set(0.24, 1.03, 0.45).applyQuaternion(frame.quaternion).add(frame.position);
+          _localLook.set(0.22, 0.86, -0.75).applyQuaternion(frame.quaternion).add(frame.position);
+          camera.position.copy(_localEye);
+          camera.lookAt(_localLook);
+        } else {
+          _forward.set(0, 0, -1).applyQuaternion(frame.quaternion);
+          camera.position
+            .copy(frame.position)
+            .addScaledVector(_forward, -state.chaseZoom)
+            .add(new THREE.Vector3(0, 2.9, 0));
+          _smoothLookAt.copy(frame.position).add(new THREE.Vector3(0, 0.95, 0));
+          camera.lookAt(_smoothLookAt);
+        }
+
+        jeepRef.current?.syncFromPhysics({
+          frame,
+          dt: 1 / 60,
+          time: 0,
+          weather: state.weather,
+          odometerKm: state.odometerKm,
+          interiorLightOn: state.interiorLightOn,
+          defogOn: state.defogOn,
+          seatBeltOn: state.seatBeltOn,
+          musicPlaying: state.musicPlaying,
+          musicVolume: state.musicVolume,
+          audioMuted: state.audioMuted,
+        });
+      })
+      .catch((err) => {
+        console.error('Failed to initialize Rapier physics:', err);
+      });
+
+    return () => {
+      cancelled = true;
+      readyRef.current = false;
+      sim.dispose();
+      simRef.current = null;
+      inputManager.detach();
+    };
+  }, [propsLayout, camera, vehiclePosRef, activeVehicleId]);
+
+  useFrame(({ clock }, delta) => {
+    if (!readyRef.current || !simRef.current) return;
+    const state = useGameStore.getState();
+
+    // Freeze physics & audio cleanly while Pause menu is open
+    if (state.isPaused) {
+      return;
+    }
+
+    // Optional FPS cap pacing for mobile thermal/battery savings
+    const fpsLimit = state.mobileSettings.fpsLimit;
+    if (fpsLimit > 0) {
+      fpsAccumRef.current += delta;
+      const minStep = 1 / fpsLimit;
+      if (fpsAccumRef.current < minStep * 0.92) {
+        return;
+      }
+      fpsAccumRef.current = 0;
+    }
+
+    const dt = Math.min(delta, 0.05);
+    const elapsed = clock.getElapsedTime();
+
+    // Apply dedicated mobile camera-look gesture deltas (isolated from steering/pedals)
+    const touchLook = inputManager.consumeTouchLook();
+    if (touchLook.recenter) {
+      cockpitLookRef.current.yaw = 0;
+      cockpitLookRef.current.pitch = 0;
+      chaseOrbitRef.current.yawOffset = 0;
+      chaseOrbitRef.current.pitchOffset = 0;
+    } else if (Math.abs(touchLook.dx) > 0.01 || Math.abs(touchLook.dy) > 0.01) {
+      const sens = state.mobileSettings.cameraSensitivity;
+      if (state.cameraMode === 'chase') {
+        chaseOrbitRef.current.idleSec = 0;
+        chaseOrbitRef.current.yawOffset -= touchLook.dx * 0.0055 * sens;
+        chaseOrbitRef.current.pitchOffset = THREE.MathUtils.clamp(
+          chaseOrbitRef.current.pitchOffset + touchLook.dy * 0.004 * sens,
+          -0.25,
+          0.68
+        );
+      } else {
+        cockpitLookRef.current.idleSec = 0;
+        cockpitLookRef.current.yaw = THREE.MathUtils.clamp(
+          cockpitLookRef.current.yaw - touchLook.dx * 0.0048 * sens,
+          -1.31,
+          1.31
+        );
+        cockpitLookRef.current.pitch = THREE.MathUtils.clamp(
+          cockpitLookRef.current.pitch - touchLook.dy * 0.0042 * sens,
+          -0.95,
+          0.42
+        );
+      }
+    }
+
+    const input = inputManager.sample(dt);
+    const rainWetness = state.weather === 'rain' ? 0.85 : state.weather === 'mist' ? 0.25 : 0;
+
+    // 1. Step modular Rapier physics (including Phase 12 tyre pressure & physical winch)
+    const frame = simRef.current.step(
+      dt,
+      input,
+      state.drivetrain,
+      state.diffLock,
+      state.headlightsOn,
+      rainWetness,
+      state.engineIgnitionOn,
+      state.indicators,
+      state.wiperMode,
+      state.transmissionMode,
+      {
+        tyrePressureTargetPsi: state.tyrePressureTargetPsi,
+        winchReelIn: state.winchReelIn,
+        winchPayOut: state.winchPayOut,
+      }
+    );
+
+    // 2. Sync detailed 3D Jeep exterior, cockpit gauges/controls/stereo, windshield rain/wipers & particles
+    const jeepOut = jeepRef.current?.syncFromPhysics({
+      frame,
+      dt,
+      time: elapsed,
+      weather: state.weather,
+      odometerKm: state.odometerKm,
+      interiorLightOn: state.interiorLightOn,
+      defogOn: state.defogOn,
+      seatBeltOn: state.seatBeltOn,
+      musicPlaying: state.musicPlaying,
+      musicVolume: state.musicVolume,
+      audioMuted: state.audioMuted,
+      highBeamOn: state.highBeamOn,
+    }) ?? { wiperSpeed: 0 };
+
+    // 2B. Sync 3D steel winch cable, anchor indicator & dynamic towable 4x4 pickup
+    winchVisualsRef.current?.syncFromPhysics(frame, elapsed);
+
+    // 3. Stamp dynamic off-road tyre tracks on mud/soil/sand/gravel/grass
+    tireTracksRef.current?.recordFromPhysics(frame);
+
+    vehiclePosRef.current.copy(frame.position);
+
+    // 4. Odometer distance & muddy-terrain traversal tracking
+    if (hasPrevPosRef.current) {
+      const distMeters = frame.position.distanceTo(_prevPos);
+      if (distMeters > 0.01 && distMeters < 10) {
+        state.addOdometerKm(distMeters / 1000);
+        const surf = frame.telemetry.dominantSurface;
+        if (surf === 'mud' || surf === 'deep_mud' || surf === 'wet_soil') {
+          mudAccumRef.current += distMeters;
+        }
+      }
+    }
+    _prevPos.copy(frame.position);
+    hasPrevPosRef.current = true;
+
+    // 4B. Traffic Signals (5 Kerala intersections) & Obeying NPC Traffic
+    const evaluatedSignals = evaluateAllTrafficSignals(elapsed);
+    npcControllerRef.current.step(dt, evaluatedSignals, frame.position.x, frame.position.z);
+    trafficVisualsRef.current?.syncSignalsAndTraffic(
+      evaluatedSignals,
+      npcControllerRef.current.vehicles
+    );
+
+    // 5. STRICTLY TWO CAMERA MODES: Camera 1 = Driver Cockpit View (Default), Camera 2 = Third-Person Vehicle View
+    _forward.set(0, 0, -1).applyQuaternion(frame.quaternion);
+    _right.set(1, 0, 0).applyQuaternion(frame.quaternion);
+    _up.set(0, 1, 0).applyQuaternion(frame.quaternion);
+    const camDyn = camDynamicRef.current;
+
+    if (state.cameraMode === 'cockpit') {
+      // CAMERA 1: DRIVER COCKPIT VIEW (RHD x = +0.36, y = 1.06, z = 0.44, FOV 68°, pitch -8°)
+      // Simultaneously frames: complete 360° steering wheel rim, steering column, live instrument cluster,
+      // complete H-pattern gear lever & selector, live cabin stereo, driver arms/hands, seat belt,
+      // rear-view mirror, right side mirror, wipers & wide panoramic view of the road ahead!
+      const heaveTarget = THREE.MathUtils.clamp(-frame.verticalAccelMs2 * 0.008, -0.048, 0.048);
+      const longTarget = THREE.MathUtils.clamp(frame.longitudinalAccelMs2 * 0.0065, -0.038, 0.045);
+      const latTarget = THREE.MathUtils.clamp(
+        -frame.telemetry.steering * Math.min(1, frame.speedMs / 10) * 0.028,
+        -0.035,
+        0.035
+      );
+
+      camDyn.cockpitHeave = THREE.MathUtils.lerp(camDyn.cockpitHeave, heaveTarget, 1 - Math.exp(-11 * dt));
+      camDyn.cockpitLongInertia = THREE.MathUtils.lerp(
+        camDyn.cockpitLongInertia,
+        longTarget,
+        1 - Math.exp(-9 * dt)
+      );
+      camDyn.cockpitLatInertia = THREE.MathUtils.lerp(
+        camDyn.cockpitLatInertia,
+        latTarget,
+        1 - Math.exp(-8 * dt)
+      );
+
+      const engineRunning =
+        frame.telemetry.engineStatus === 'running' ||
+        frame.telemetry.engineStatus === 'idle' ||
+        frame.telemetry.engineStatus === 'starting';
+      const vibAmp = engineRunning ? 0.0011 + (frame.telemetry.rpm / frame.telemetry.maxRpm) * 0.0009 : 0;
+      const vibY = Math.sin(elapsed * 46) * vibAmp;
+      const vibX = Math.cos(elapsed * 31) * vibAmp * 0.6;
+
+      // Gentle auto-recenter of head look after 2.8s when actively driving forward
+      const head = cockpitLookRef.current;
+      if (!head.dragging) {
+        head.idleSec += dt;
+        if (head.idleSec > 2.8 && frame.speedMs > 1.8) {
+          const recenter = 1 - Math.exp(-2.8 * dt);
+          head.yaw = THREE.MathUtils.lerp(head.yaw, 0, recenter);
+          head.pitch = THREE.MathUtils.lerp(head.pitch, 0, recenter);
+        }
+      }
+
+      _localEye.set(
+        0.24 + camDyn.cockpitLatInertia + vibX,
+        1.03 + camDyn.cockpitHeave + vibY,
+        0.45 + camDyn.cockpitLongInertia
+      );
+      _camDesired.copy(_localEye).applyQuaternion(frame.quaternion).add(frame.position);
+      camera.position.copy(_camDesired);
+
+      // Base -0.145 rad (-8.3°) wide panoramic driver framing matching reference cockpit composition
+      const steerGlance = frame.telemetry.steering * Math.min(0.07, frame.speedMs * 0.005);
+      _headEuler.set(head.pitch - 0.145, head.yaw + steerGlance, 0, 'YXZ');
+      _headQuat.setFromEuler(_headEuler);
+      camera.up.copy(_up);
+      camera.quaternion.copy(frame.quaternion).multiply(_headQuat);
+
+      if (camera instanceof THREE.PerspectiveCamera) {
+        const targetFov = 68 + Math.min(3.5, frame.speedMs * 0.11);
+        if (Math.abs(camera.fov - targetFov) > 0.08) {
+          camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-6 * dt));
+          camera.updateProjectionMatrix();
+        }
+      }
+
+      // Live Rear-View Mirror RenderTarget (every 3rd frame on medium/high hardware WebGL)
+      const useMirror = !isSoftwareGl && state.graphicsQuality !== 'low';
+      if (useMirror) {
+        if (!mirrorBoundRef.current) {
+          jeepRef.current?.setRearMirrorTexture(mirrorRT.texture);
+          mirrorBoundRef.current = true;
+        }
+        mirrorFrameCountRef.current = (mirrorFrameCountRef.current + 1) % 3;
+        if (mirrorFrameCountRef.current === 0) {
+          _mirrorPos.set(0, 1.26, 2.02).applyQuaternion(frame.quaternion).add(frame.position);
+          _mirrorTarget.set(0, 1.04, 24).applyQuaternion(frame.quaternion).add(frame.position);
+          mirrorCam.position.copy(_mirrorPos);
+          mirrorCam.up.copy(_up);
+          mirrorCam.lookAt(_mirrorTarget);
+
+          const prevRT = gl.getRenderTarget();
+          gl.setRenderTarget(mirrorRT);
+          gl.render(scene, mirrorCam);
+          gl.setRenderTarget(prevRT);
+        }
+      } else if (mirrorBoundRef.current) {
+        jeepRef.current?.setRearMirrorTexture(null);
+        mirrorBoundRef.current = false;
+      }
+    } else {
+      // CAMERA 2: THIRD-PERSON VEHICLE VIEW (complete exterior view, smooth follow, zoom & orbit glance)
+      camera.up.copy(_defaultUp);
+      const orb = chaseOrbitRef.current;
+      if (!orb.dragging) {
+        orb.idleSec += dt;
+        if (orb.idleSec > 2.4 && frame.speedMs > 1.5) {
+          const recenter = 1 - Math.exp(-3.0 * dt);
+          orb.yawOffset = THREE.MathUtils.lerp(orb.yawOffset, 0, recenter);
+          orb.pitchOffset = THREE.MathUtils.lerp(orb.pitchOffset, 0, recenter);
+        }
+      }
+
+      const flatLen = Math.hypot(_forward.x, _forward.z) || 1;
+      const baseYaw = Math.atan2(_forward.x / flatLen, _forward.z / flatLen);
+      const orbitYaw = baseYaw + Math.PI + orb.yawOffset;
+
+      const steerTarget = -frame.telemetry.steering * Math.min(1, frame.speedMs / 6 + 0.35);
+      camDyn.steerLead = THREE.MathUtils.lerp(camDyn.steerLead, steerTarget, 1 - Math.exp(-4.5 * dt));
+
+      const accelTarget = THREE.MathUtils.clamp(frame.longitudinalAccelMs2 * 0.1, -0.75, 1.05);
+      camDyn.accelOffset = THREE.MathUtils.lerp(
+        camDyn.accelOffset,
+        accelTarget,
+        1 - Math.exp(-5.0 * dt)
+      );
+
+      const speedPull = Math.min(1.35, frame.speedMs * 0.055);
+      const baseDist = state.chaseZoom + speedPull + camDyn.accelOffset;
+      const pitchAngle = THREE.MathUtils.clamp(0.28 + orb.pitchOffset, 0.08, 1.02);
+      const horizR = Math.cos(pitchAngle) * baseDist;
+      const vertY = Math.sin(pitchAngle) * baseDist + 1.05;
+
+      const rightX = -_forward.z / flatLen;
+      const rightZ = _forward.x / flatLen;
+      const lateralSwing = Math.abs(orb.yawOffset) < 0.05 ? camDyn.steerLead * 1.05 : 0;
+
+      _camPivot.set(frame.position.x, frame.position.y + 1.28, frame.position.z);
+      _camDesired.set(
+        frame.position.x + Math.sin(orbitYaw) * horizR - rightX * lateralSwing,
+        frame.position.y + vertY,
+        frame.position.z + Math.cos(orbitYaw) * horizR - rightZ * lateralSwing
+      );
+
+      _rayDir.copy(_camDesired).sub(_camPivot);
+      const desiredRayLen = _rayDir.length();
+      let safeDist = desiredRayLen;
+
+      if (desiredRayLen > 0.5) {
+        _rayDir.divideScalar(desiredRayLen);
+        const hitToi = simRef.current.castCameraRay(_camPivot, _rayDir, desiredRayLen);
+        if (hitToi !== null && hitToi < desiredRayLen) {
+          safeDist = Math.max(2.4, hitToi - 0.55);
+        }
+      }
+
+      const colLambda = safeDist < camDyn.collisionDist ? 18 : 5.5;
+      camDyn.collisionDist = THREE.MathUtils.lerp(
+        camDyn.collisionDist,
+        safeDist,
+        1 - Math.exp(-colLambda * dt)
+      );
+
+      _camDesired.copy(_camPivot).addScaledVector(_rayDir, Math.min(desiredRayLen, camDyn.collisionDist));
+      const minCamY = getTerrainHeight(_camDesired.x, _camDesired.z) + 1.15;
+      if (_camDesired.y < minCamY) _camDesired.y = minCamY;
+
+      camera.position.lerp(_camDesired, 1 - Math.exp(-8.5 * dt));
+
+      const lookLeadScale = Math.abs(orb.yawOffset) < 0.05 ? 1 : 0;
+      const lookLeadX = rightX * camDyn.steerLead * 1.25 * lookLeadScale;
+      const lookLeadZ = rightZ * camDyn.steerLead * 1.25 * lookLeadScale;
+      _camLookAt.set(
+        frame.position.x + (_forward.x / flatLen) * 2.2 * lookLeadScale + lookLeadX,
+        frame.position.y + 1.02,
+        frame.position.z + (_forward.z / flatLen) * 2.2 * lookLeadScale + lookLeadZ
+      );
+      _smoothLookAt.lerp(_camLookAt, 1 - Math.exp(-11 * dt));
+      camera.lookAt(_smoothLookAt);
+
+      if (camera instanceof THREE.PerspectiveCamera) {
+        const targetFov =
+          56 + Math.min(8.5, frame.speedMs * 0.3) + Math.max(0, camDyn.accelOffset) * 2.4;
+        if (Math.abs(camera.fov - targetFov) > 0.05) {
+          camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-4.5 * dt));
+          camera.updateProjectionMatrix();
+        }
+      }
+    }
+
+    // 6. Update procedural Web Audio engine + In-Cabin Stereo Music Player
+    const avgSlip =
+      (frame.wheels[0].slipRatio +
+        frame.wheels[1].slipRatio +
+        frame.wheels[2].slipRatio +
+        frame.wheels[3].slipRatio) *
+      0.25;
+
+    const engineActive =
+      frame.telemetry.engineStatus === 'running' ||
+      frame.telemetry.engineStatus === 'idle' ||
+      frame.telemetry.engineStatus === 'starting';
+    const inCockpit = state.cameraMode === 'cockpit';
+
+    soundEngine.update({
+      rpm: frame.telemetry.rpm,
+      maxRpm: frame.telemetry.maxRpm,
+      throttle: Math.max(frame.telemetry.throttle, frame.telemetry.reverse),
+      speedKmh: frame.telemetry.speedKmh,
+      surface: frame.telemetry.dominantSurface,
+      slipRatio: avgSlip,
+      mudSinkage: frame.telemetry.mudSinkage,
+      weather: state.weather,
+      engineActive,
+      inCockpit,
+      wiperSpeed: jeepOut.wiperSpeed,
+      waterDepthM: frame.telemetry.waterDepthM,
+    });
+
+    cabinMusicPlayer.syncState({
+      playing: state.musicPlaying && engineActive,
+      trackIndex: state.musicTrackIndex,
+      volume: state.musicVolume,
+      muted: state.audioMuted,
+      inCockpit,
+      customTracks: state.customTracks,
+    });
+
+    // 7. Throttled HUD telemetry sync (~20Hz), Landmark discovery & Fuel/Garage Service Zones
+    hudTimerRef.current += dt;
+    if (hudTimerRef.current >= 0.05) {
+      hudTimerRef.current = 0;
+
+      state.updateTelemetry({
+        ...frame.telemetry,
+        position: [...frame.telemetry.position] as [number, number, number],
+        wheels: frame.telemetry.wheels.map((w) => ({ ...w })) as typeof frame.telemetry.wheels,
+        components: {
+          ...frame.telemetry.components,
+          headlights: { ...frame.telemetry.components.headlights },
+          suspension: [...frame.telemetry.components.suspension] as [number, number, number, number],
+          tyres: frame.telemetry.components.tyres.map((t) => ({ ...t })) as typeof frame.telemetry.components.tyres,
+        },
+        warnings: { ...frame.telemetry.warnings },
+        cargo: { ...frame.telemetry.cargo },
+        winch: {
+          ...frame.telemetry.winch,
+          anchorPos: frame.telemetry.winch.anchorPos
+            ? ([...frame.telemetry.winch.anchorPos] as [number, number, number])
+            : null,
+          vehicleAttachPos: [...frame.telemetry.winch.vehicleAttachPos] as [number, number, number],
+          nearestAnchorPos: frame.telemetry.winch.nearestAnchorPos
+            ? ([...frame.telemetry.winch.nearestAnchorPos] as [number, number, number])
+            : null,
+        },
+      });
+
+      const px = frame.position.x;
+      const pz = frame.position.z;
+
+      // Traffic signal approach & real red-light violation enforcement
+      const prevPt = prevTrafficPosRef.current ?? { x: px, z: pz };
+      const sigCheck = checkPlayerTrafficSignal(
+        prevPt.x,
+        prevPt.z,
+        px,
+        pz,
+        _forward.x,
+        _forward.z,
+        frame.telemetry.speedKmh,
+        evaluatedSignals,
+        redLightCooldownRef.current,
+        elapsed
+      );
+      prevTrafficPosRef.current = { x: px, z: pz };
+      state.setNearestSignal(sigCheck.approach);
+      if (sigCheck.violation.violated && sigCheck.violation.signal) {
+        const violatedSig = sigCheck.violation.signal;
+        state.issueTrafficFine(violatedSig.id, violatedSig.name, violatedSig.fineInr);
+      }
+
+      // Toll Plaza approach, payment prompt & auto-lowering physical barrier after passing
+      const vehicleCfg = getVehicleConfigById(state.activeVehicleId);
+      const tollEval = evaluateTollPlazaProximity(
+        px,
+        pz,
+        vehicleCfg.category,
+        state.tollBarriersOpen
+      );
+      state.setNearbyToll(tollEval.proximity);
+      for (const closePlazaId of tollEval.plazasToAutoClose) {
+        state.setTollBarrierOpen(closePlazaId, false);
+        simRef.current?.setTollBarrierOpen(closePlazaId, false);
+      }
+
+      // Kerala Grameen ATM proximity detection
+      const nearAtm = Math.hypot(px - ATM_LOCATION.x, pz - ATM_LOCATION.z) <= ATM_LOCATION.radius;
+      if (state.nearAtmZone !== nearAtm) {
+        state.setNearAtmZone(nearAtm);
+      }
+
+      // Active Cargo Mission pickup loading, mud tracking & delivery completion
+      const missionRt = state.career.activeMission;
+      if (missionRt) {
+        const mDef = getMissionById(missionRt.missionId);
+        if (mDef) {
+          const mudDelta = mudAccumRef.current;
+          mudAccumRef.current = 0;
+          state.updateActiveMissionProgress(0.05, mudDelta, frame.telemetry.cargo.conditionPct);
+
+          if (!missionRt.cargoLoaded) {
+            const distPickup = Math.hypot(px - mDef.pickup.x, pz - mDef.pickup.z);
+            if (distPickup <= mDef.pickup.radius && frame.telemetry.speedKmh < 18) {
+              state.markActiveMissionLoaded();
+            }
+          } else {
+            const distDelivery = Math.hypot(px - mDef.delivery.x, pz - mDef.delivery.z);
+            if (distDelivery <= mDef.delivery.radius && frame.telemetry.speedKmh < 18) {
+              state.completeActiveMission();
+              simRef.current?.setCargoLoad(false, null, 0, false, 100);
+            }
+          }
+        }
+      } else {
+        mudAccumRef.current = 0;
+      }
+
+      // Service station proximity detection
+      const distFuel = Math.hypot(px - propsLayout.fuelStation.x, pz - propsLayout.fuelStation.z);
+      const distGarage = Math.hypot(px - propsLayout.repairGarage.x, pz - propsLayout.repairGarage.z);
+      const nextZone: 'none' | 'fuel' | 'garage' =
+        distFuel < 10.5 ? 'fuel' : distGarage < 10.5 ? 'garage' : 'none';
+      if (state.serviceZoneHint !== nextZone) {
+        state.setServiceZoneHint(nextZone);
+      }
+
+      for (const lm of MUD01_LANDMARKS) {
+        if (state.discoveredLandmarks.includes(lm.id)) continue;
+        if (Math.hypot(px - lm.x, pz - lm.z) <= lm.radius) {
+          state.markLandmarkDiscovered({
+            id: lm.id,
+            name: lm.name,
+            description: lm.description,
+          });
+        }
+      }
+    }
+  });
+
+  return (
+    <>
+      <JeepModel ref={jeepRef} />
+      <TireTrackSystem ref={tireTracksRef} />
+      <WinchAndRecoveryVisuals ref={winchVisualsRef} />
+      <TrafficAndNpcSystem ref={trafficVisualsRef} />
+    </>
+  );
+}

@@ -1,0 +1,18 @@
+[package]
+name = "mudlands-desktop"
+version = "0.13.0"
+description = "MUDLANDS — Realistic 3D Off-Road Driving Simulator for Windows"
+authors = ["Rifad"]
+edition = "2021"
+
+[lib]
+name = "mudlands_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

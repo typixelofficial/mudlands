@@ -1,0 +1,6 @@
+{
+  "name": "MUDLANDS",
+  "description": "OFFROAD. EXPLORE. CONQUER. A realistic 3D off-road driving simulation set in fictional Kerala-inspired landscapes with Rapier 4x4 suspension physics, multi-surface mud dynamics, day/night cycles, and monsoon weather.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
