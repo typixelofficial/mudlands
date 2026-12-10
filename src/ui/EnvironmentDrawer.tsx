@@ -11,7 +11,9 @@ function formatHour(hour: number): string {
 
 export function EnvironmentDrawer() {
   const activePanel = useGameStore((s) => s.activePanel);
+  const openPanel = useGameStore((s) => s.openPanel);
   const closePanels = useGameStore((s) => s.closePanels);
+  const discoveredDistricts = useGameStore((s) => s.discoveredDistricts);
 
   const timeOfDay = useGameStore((s) => s.timeOfDay);
   const setTimeOfDay = useGameStore((s) => s.setTimeOfDay);
@@ -283,6 +285,31 @@ export function EnvironmentDrawer() {
       {/* World Regions & Landmarks Tab */}
       {activePanel === 'regions' && (
         <div className="p-4 space-y-5">
+          <div className="p-3 rounded border border-orange-500/45 bg-[#1b2028] space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-display text-sm font-bold text-white">
+                Project Kerala · All 14 Districts
+              </span>
+              <span className="font-mono text-[10px] text-emerald-400">
+                {discoveredDistricts.length}/14 Visited
+              </span>
+            </div>
+            <p className="text-[11px] text-zinc-400 leading-relaxed">
+              Connected real-geography Kerala open world from Kasaragod to Thiruvananthapuram with
+              OSM highways, Copernicus DEM elevation, and A* GPS routing.
+            </p>
+            <button
+              type="button"
+              onClick={() => openPanel('kerala_map')}
+              className="w-full py-2 bg-orange-500 hover:bg-orange-400 text-zinc-950 font-display text-xs font-bold tracking-wider uppercase rounded"
+            >
+              Open Full 14-District Kerala Map (K)
+            </button>
+            <p className="text-[10px] font-mono text-zinc-500">
+              Data: © OpenStreetMap contributors (ODbL) · Copernicus DEM GLO-30
+            </p>
+          </div>
+
           <div>
             <p className="text-xs text-zinc-400 mb-2.5">Connected Kerala-Inspired Regions</p>
             <div className="space-y-2">

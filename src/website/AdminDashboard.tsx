@@ -10,9 +10,11 @@ import {
   IndianRupee,
   Lock,
   LogOut,
+  Map as MapIcon,
   Megaphone,
   Package,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
   ShieldAlert,
@@ -39,6 +41,8 @@ import {
   sanitizeEconomyConfig,
 } from '../economy/economyConfig';
 import { PHASE14_MISSIONS } from '../world/missions';
+import { KERALA_INTERDISTRICT_MISSIONS } from '../world/kerala/keralaMissions';
+import type { KeralaDataManifest } from '../world/kerala/dataManifest';
 import { VEHICLE_CATALOG } from '../physics/vehicleConfig';
 import { createPristineComponents } from '../types/game';
 import { useGameStore } from '../store/useGameStore';
@@ -47,7 +51,25 @@ interface AdminDashboardProps {
   onNavigate: (path: string) => void;
 }
 
-type AdminTab = 'releases' | 'ads' | 'economy' | 'website' | 'monetization' | 'analytics';
+type AdminTab = 'releases' | 'ads' | 'economy' | 'kerala_map' | 'website' | 'monetization' | 'analytics';
+
+interface KeralaAdminOverviewResponse {
+  manifest: KeralaDataManifest | null;
+  files: Array<{ name: string; exists: boolean; sizeBytes: number }>;
+  config: {
+    showCustomMud01Hub: boolean;
+    reviewNote: string;
+    corridorDistrictOverrides: Record<string, string>;
+    lastChunkCheckAt: number | null;
+    lastChunkCheckStats: {
+      spatialCells: number;
+      roadNodes: number;
+      roadEdges: number;
+      districtsVerified: number;
+      buildMs: number;
+    } | null;
+  };
+}
 
 export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
   const [authStatus, setAuthStatus] = useState<{
@@ -72,6 +94,8 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
   );
   const [savingEconomy, setSavingEconomy] = useState(false);
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
+  const [keralaOverview, setKeralaOverview] = useState<KeralaAdminOverviewResponse | null>(null);
+  const [rebuildingChunks, setRebuildingChunks] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const todayIso = new Date().toISOString().slice(0, 10);
@@ -146,13 +170,19 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
 
   const fetchAdminData = async (bearer: string) => {
     const headers = { Authorization: `Bearer ${bearer}` };
-    const [relRes, cfgRes, anaRes, adsRes] = await Promise.all([
+    const [relRes, cfgRes, anaRes, adsRes, keralaRes] = await Promise.all([
       fetch('/api/admin/releases', { headers }),
       fetch('/api/site-config'),
       fetch('/api/admin/analytics', { headers }),
       fetch('/api/admin/ads', { headers }),
+      fetch('/api/admin/kerala-map/overview', { headers }),
     ]);
-    if (relRes.status === 401 || anaRes.status === 401 || adsRes.status === 401) {
+    if (
+      relRes.status === 401 ||
+      anaRes.status === 401 ||
+      adsRes.status === 401 ||
+      keralaRes.status === 401
+    ) {
       setToken(null);
       setAuthError('Session expired. Please sign in again.');
       return;
@@ -161,6 +191,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
     const cfgJson = (await cfgRes.json()) as SiteConfig;
     const anaJson = (await anaRes.json()) as { analytics?: AnalyticsSummary };
     const adsJson = (await adsRes.json()) as { ads?: BillboardAdRecord[] };
+    const keralaJson = (await keralaRes.json()) as KeralaAdminOverviewResponse;
     setReleases(relJson.releases ?? []);
     setSiteConfig(cfgJson);
     if (cfgJson.economy) {
@@ -168,6 +199,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
     }
     setAnalytics(anaJson.analytics ?? null);
     setBillboardAds(adsJson.ads ?? []);
+    setKeralaOverview(keralaJson);
   };
 
   const handleBootstrap = async (e: React.FormEvent) => {
@@ -527,6 +559,54 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
     }
   };
 
+  const handleSaveKeralaMapConfig = async (
+    patch: Partial<KeralaAdminOverviewResponse['config']>
+  ) => {
+    if (!token) return;
+    setStatusMessage(null);
+    const res = await fetch('/api/admin/kerala-map/config', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(patch),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { config: KeralaAdminOverviewResponse['config'] };
+      setKeralaOverview((prev) => (prev ? { ...prev, config: data.config } : prev));
+      setStatusMessage('Kerala map configuration updated.');
+    }
+  };
+
+  const handleRebuildKeralaChunks = async () => {
+    if (!token) return;
+    setRebuildingChunks(true);
+    setStatusMessage(null);
+    try {
+      const res = await fetch('/api/admin/kerala-map/rebuild-chunks', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        stats?: KeralaAdminOverviewResponse['config']['lastChunkCheckStats'];
+        config?: KeralaAdminOverviewResponse['config'];
+        error?: string;
+      };
+      if (res.ok && data.config && data.stats) {
+        setKeralaOverview((prev) => (prev ? { ...prev, config: data.config! } : prev));
+        setStatusMessage(
+          `Verified ${data.stats.districtsVerified}/14 districts & rebuilt ${data.stats.spatialCells} spatial chunk cells (${data.stats.roadEdges.toLocaleString('en-IN')} OSM edges) in ${data.stats.buildMs} ms.`
+        );
+      } else {
+        setStatusMessage(data.error || 'Chunk index verification failed.');
+      }
+    } finally {
+      setRebuildingChunks(false);
+    }
+  };
+
   if (authStatus.loading) {
     return (
       <div className="fixed inset-0 bg-[#0b0d10] text-zinc-300 flex items-center justify-center font-mono text-xs">
@@ -669,6 +749,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
               { id: 'releases', label: 'Releases & Downloads', icon: Package },
               { id: 'ads', label: `Road Advertising (${billboardAds.length})`, icon: Megaphone },
               { id: 'economy', label: 'Economy Balancing', icon: IndianRupee },
+              { id: 'kerala_map', label: 'Kerala Map (14 Districts)', icon: MapIcon },
               { id: 'website', label: 'Website & Creator', icon: Globe },
               { id: 'monetization', label: 'Monetization & Billing', icon: CreditCard },
               { id: 'analytics', label: 'Anonymous Analytics', icon: BarChart3 },
@@ -1739,6 +1820,196 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                     ))}
                   </ul>
                 )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB: PROJECT KERALA 14-DISTRICT MAP & DATASET MANAGEMENT */}
+        {tab === 'kerala_map' && keralaOverview && (
+          <div className="space-y-6">
+            {/* Summary Metrics */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              <div className="p-4 rounded bg-[#12151b] border border-white/10">
+                <p className="text-xs font-mono text-zinc-400">DISTRICTS IMPORTED</p>
+                <p className="font-display text-3xl font-bold text-emerald-400 mt-1 tabular-nums">
+                  {keralaOverview.manifest?.counts.districts ?? 0} / 14
+                </p>
+              </div>
+              <div className="p-4 rounded bg-[#12151b] border border-white/10">
+                <p className="text-xs font-mono text-zinc-400">OSM ROAD NETWORK</p>
+                <p className="font-display text-3xl font-bold text-white mt-1 tabular-nums">
+                  {(keralaOverview.manifest?.counts.totalRoadKm ?? 0).toLocaleString('en-IN')} km
+                </p>
+                <p className="text-[11px] font-mono text-zinc-500">
+                  {(keralaOverview.manifest?.counts.roadEdges ?? 0).toLocaleString('en-IN')} edges
+                </p>
+              </div>
+              <div className="p-4 rounded bg-[#12151b] border border-white/10">
+                <p className="text-xs font-mono text-zinc-400">POIS &amp; RIVERS</p>
+                <p className="font-display text-3xl font-bold text-white mt-1 tabular-nums">
+                  {keralaOverview.manifest?.counts.pois ?? 0} / {keralaOverview.manifest?.counts.rivers ?? 0}
+                </p>
+                <p className="text-[11px] font-mono text-zinc-500">Real OSM places &amp; rivers</p>
+              </div>
+              <div className="p-4 rounded bg-[#12151b] border border-white/10">
+                <p className="text-xs font-mono text-zinc-400">SPATIAL CHUNK INDEX</p>
+                <p className="font-display text-3xl font-bold text-orange-400 mt-1 tabular-nums">
+                  {keralaOverview.config.lastChunkCheckStats?.spatialCells ?? 'Ready'}
+                </p>
+                <p className="text-[11px] font-mono text-zinc-500">
+                  {keralaOverview.config.lastChunkCheckStats
+                    ? `${keralaOverview.config.lastChunkCheckStats.buildMs} ms check`
+                    : 'Run verification below'}
+                </p>
+              </div>
+            </div>
+
+            {/* Dataset Actions & Custom vs Real Layer Control */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              <div className="lg:col-span-6 p-5 rounded bg-[#12151b] border border-white/10 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-display text-sm font-bold uppercase tracking-wider text-white">
+                    Chunk Index &amp; Dataset Integrity
+                  </h3>
+                  <button
+                    type="button"
+                    disabled={rebuildingChunks}
+                    onClick={() => void handleRebuildKeralaChunks()}
+                    className="px-3.5 py-2 rounded bg-orange-500 hover:bg-orange-400 text-zinc-950 font-display text-xs font-bold uppercase flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${rebuildingChunks ? 'animate-spin' : ''}`} />
+                    <span>{rebuildingChunks ? 'Verifying...' : 'Rebuild Chunk Index'}</span>
+                  </button>
+                </div>
+
+                <div className="space-y-1.5 text-xs font-mono">
+                  {keralaOverview.files.map((f) => (
+                    <div
+                      key={f.name}
+                      className="flex items-center justify-between py-1.5 border-b border-white/8 last:border-b-0"
+                    >
+                      <span className="text-zinc-200">{f.name}</span>
+                      <span className={f.exists ? 'text-emerald-400' : 'text-red-400'}>
+                        {f.exists ? `${(f.sizeBytes / 1024).toFixed(1)} KB` : 'MISSING'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                <label className="flex items-center justify-between pt-2 border-t border-white/10 text-xs text-zinc-300 cursor-pointer">
+                  <span>Show Custom MUD-01 Village Valley Hub on Kerala Map</span>
+                  <input
+                    type="checkbox"
+                    checked={keralaOverview.config.showCustomMud01Hub}
+                    onChange={(e) =>
+                      void handleSaveKeralaMapConfig({ showCustomMud01Hub: e.target.checked })
+                    }
+                    className="accent-orange-500 w-4 h-4"
+                  />
+                </label>
+              </div>
+
+              <div className="lg:col-span-6 p-5 rounded bg-[#12151b] border border-white/10 space-y-3">
+                <h3 className="font-display text-sm font-bold uppercase tracking-wider text-white">
+                  Licensed Sources &amp; Real vs Fictional Disclosure
+                </h3>
+                {keralaOverview.manifest?.sources.map((src) => (
+                  <div key={src.id} className="p-3 rounded bg-[#0c0f14] border border-white/8 space-y-1">
+                    <div className="text-xs font-semibold text-white">{src.name}</div>
+                    <div className="text-[11px] font-mono text-emerald-400">
+                      {src.licence} · {src.attribution}
+                    </div>
+                  </div>
+                ))}
+                {keralaOverview.manifest && (
+                  <p className="text-[11px] text-zinc-400 leading-relaxed">
+                    {keralaOverview.manifest.fictionalVsRealDisclosure.customGameFacilities}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* 14-District Geographic Coverage Table */}
+            {keralaOverview.manifest && (
+              <div className="p-5 rounded bg-[#12151b] border border-white/10 space-y-3 overflow-x-auto">
+                <h3 className="font-display text-sm font-bold uppercase tracking-wider text-white">
+                  All 14 Kerala Districts — Real OSM &amp; Copernicus DEM Coverage
+                </h3>
+                <table className="w-full text-left text-xs font-mono border-collapse">
+                  <thead>
+                    <tr className="border-b border-white/12 text-zinc-400">
+                      <th className="py-2 pr-3">District</th>
+                      <th className="py-2 px-2">OSM Rel</th>
+                      <th className="py-2 px-2 text-right">NH km</th>
+                      <th className="py-2 px-2 text-right">SH km</th>
+                      <th className="py-2 px-2 text-right">Dist km</th>
+                      <th className="py-2 px-2 text-right">Track km</th>
+                      <th className="py-2 px-2 text-right">POIs</th>
+                      <th className="py-2 px-2 text-right">Rivers</th>
+                      <th className="py-2 pl-2 text-right">DEM Min–Max (m)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {keralaOverview.manifest.districtCoverage.map((d) => (
+                      <tr key={d.districtId} className="border-b border-white/6 text-zinc-200">
+                        <td className="py-2 pr-3 font-semibold text-white">{d.name}</td>
+                        <td className="py-2 px-2 text-zinc-400">{d.osmRelationId}</td>
+                        <td className="py-2 px-2 text-right text-amber-300">{d.nhKm.toFixed(1)}</td>
+                        <td className="py-2 px-2 text-right">{d.shKm.toFixed(1)}</td>
+                        <td className="py-2 px-2 text-right">{d.districtRoadKm.toFixed(1)}</td>
+                        <td className="py-2 px-2 text-right text-orange-300">{d.localTrackKm.toFixed(1)}</td>
+                        <td className="py-2 px-2 text-right">{d.poiCount}</td>
+                        <td className="py-2 px-2 text-right text-sky-300">{d.riverCount}</td>
+                        <td className="py-2 pl-2 text-right">
+                          {d.elevationMinM}–{d.elevationMaxM}m
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {/* Mission-to-District Corridor Assignment */}
+            <div className="p-5 rounded bg-[#12151b] border border-white/10 space-y-3">
+              <h3 className="font-display text-sm font-bold uppercase tracking-wider text-white">
+                Inter-District Cargo Corridor Assignments
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {KERALA_INTERDISTRICT_MISSIONS.map((cor) => {
+                  const assignedDistrict =
+                    keralaOverview.config.corridorDistrictOverrides[cor.id] ?? cor.originDistrictId;
+                  return (
+                    <div
+                      key={cor.id}
+                      className="p-3 rounded bg-[#0c0f14] border border-white/8 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-mono text-orange-400">{cor.code}</div>
+                        <div className="text-xs font-semibold text-white truncate">{cor.title}</div>
+                        <div className="text-[11px] text-zinc-400 truncate">
+                          {cor.originTown} → {cor.destinationTown} (~{cor.estimatedDistanceKm} km)
+                        </div>
+                      </div>
+                      <select
+                        value={assignedDistrict}
+                        onChange={(e) =>
+                          void handleSaveKeralaMapConfig({
+                            corridorDistrictOverrides: { [cor.id]: e.target.value },
+                          })
+                        }
+                        className="bg-[#141922] border border-white/15 px-2 py-1.5 text-xs font-mono text-white rounded shrink-0"
+                      >
+                        {(keralaOverview.manifest?.districtCoverage ?? []).map((d) => (
+                          <option key={d.districtId} value={d.districtId}>
+                            {d.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>

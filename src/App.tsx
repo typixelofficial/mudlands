@@ -11,6 +11,7 @@ import { LoadingOverlay } from './ui/LoadingOverlay';
 import { MusicPlayerWidget } from './ui/MusicPlayerWidget';
 import { InGamePhoneModal } from './ui/InGamePhoneModal';
 import { MissionsAndCareerModal } from './ui/MissionsAndCareerModal';
+import { KeralaFullMapModal } from './ui/KeralaFullMapModal';
 import { OfficialWebsite } from './website/OfficialWebsite';
 import { LegalPages } from './website/LegalPages';
 import { AdminDashboard } from './website/AdminDashboard';
@@ -81,6 +82,8 @@ function MudlandsGameShell({
         odometerKm: saved.odometerKm,
         moneyInr: saved.moneyInr,
         discoveredLandmarks: saved.discoveredLandmarks,
+        discoveredDistricts: saved.discoveredDistricts,
+        keralaGeoPosition: saved.keralaGeoPosition ?? null,
         timeOfDay: saved.settings.timeOfDay,
         weather: saved.settings.weather,
         cameraMode: saved.settings.cameraMode,
@@ -113,12 +116,19 @@ function MudlandsGameShell({
           } else {
             latest.openPanel('missions');
           }
+        } else if (pendingIntent.mode === 'kerala_deploy') {
+          latest.deployToKeralaLocation(
+            pendingIntent.lat,
+            pendingIntent.lon,
+            pendingIntent.label
+          );
+          latest.closePanels();
         } else if (pendingIntent.mode === 'map') {
           if (pendingIntent.landmarkId) {
             latest.setNavigationTargetId(pendingIntent.landmarkId);
             latest.closePanels();
           } else {
-            latest.openPanel('regions');
+            latest.openPanel('kerala_map');
           }
         } else {
           latest.closePanels();
@@ -138,12 +148,20 @@ function MudlandsGameShell({
       const yawRad = (-s.telemetry.headingDeg * Math.PI) / 180;
       void savePlayerState({
         id: 'default_driver',
-        schemaVersion: 3,
+        schemaVersion: 4,
         regionId: s.activeRegionId,
         vehicleId: s.activeVehicleId,
         odometerKm: s.odometerKm,
         moneyInr: s.moneyInr,
         discoveredLandmarks: s.discoveredLandmarks,
+        discoveredDistricts: s.discoveredDistricts,
+        keralaGeoPosition: {
+          worldX: s.keralaGeoTelemetry.worldX,
+          worldZ: s.keralaGeoTelemetry.worldZ,
+          lat: s.keralaGeoTelemetry.lat,
+          lon: s.keralaGeoTelemetry.lon,
+          districtId: s.keralaGeoTelemetry.districtId,
+        },
         lastPosition: s.telemetry.position,
         lastYaw: yawRad,
         vehicleCondition: {
@@ -304,6 +322,9 @@ function MudlandsGameShell({
         case 'KeyP':
           store.togglePanel('diagnostics');
           break;
+        case 'KeyK':
+          store.togglePanel('kerala_map');
+          break;
         case 'Enter':
           if (store.nearbyToll && !store.nearbyToll.barrierOpen) {
             store.openDriverPhone('qr_scanner');
@@ -414,6 +435,7 @@ function MudlandsGameShell({
       <CosmeticShopModal />
       <InGamePhoneModal />
       <MissionsAndCareerModal />
+      <KeralaFullMapModal mode="modal" />
       <PauseAndSettingsModal
         onNavigateHome={() => {
           window.dispatchEvent(new Event('mudlands:flush-save'));

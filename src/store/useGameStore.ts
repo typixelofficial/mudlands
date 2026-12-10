@@ -47,6 +47,40 @@ import {
   getTollTariffForCategory,
   setActiveEconomyConfig,
 } from '../economy/economyConfig';
+import type { KeralaComputedRoute } from '../world/kerala/keralaRouting';
+import {
+  MUD01_ORIGIN_LAT,
+  MUD01_ORIGIN_LON,
+  latLonToKeralaWorldXZ,
+} from '../world/kerala/projection';
+
+export interface KeralaWorldOriginState {
+  x: number;
+  z: number;
+  elevationBaseOffsetM: number;
+}
+
+export interface KeralaGeoTelemetryState {
+  lat: number;
+  lon: number;
+  worldX: number;
+  worldZ: number;
+  districtId: string;
+  districtName: string;
+  biomeLabel: string;
+  roadLabel: string;
+  elevationAslM: number;
+  insideMud01: boolean;
+  loadedPhysicsChunks: number;
+}
+
+export interface KeralaDeployCommand {
+  id: number;
+  worldX: number;
+  worldZ: number;
+  yaw: number;
+  label: string;
+}
 
 interface DiscoveryToast {
   id: string;
@@ -78,7 +112,8 @@ export type ActivePanelType =
   | 'settings'
   | 'phone'
   | 'missions'
-  | 'garage';
+  | 'garage'
+  | 'kerala_map';
 
 export interface WinchActionCommand {
   id: number;
@@ -185,6 +220,13 @@ interface GameState {
   paidTollPassReceipts: Record<string, string>; // plazaId -> receiptNo while pass active
   driverHandAction: { type: DriverHandActionType; ts: number };
   safeDrivePhoneBlocked: boolean;
+
+  // Phase 16: Project Kerala Continuous 14-District Open World
+  keralaWorldOrigin: KeralaWorldOriginState;
+  keralaGeoTelemetry: KeralaGeoTelemetryState;
+  discoveredDistricts: string[];
+  activeKeralaRoute: KeralaComputedRoute | null;
+  keralaDeployCommand: KeralaDeployCommand | null;
 
   // Live telemetry updated at ~20Hz from simulation loop
   telemetry: VehicleTelemetry;
@@ -321,11 +363,25 @@ interface GameState {
     receipt?: TollTransactionRecord;
     requiredInr?: number;
   };
+  // Phase 16 Actions
+  setKeralaWorldOrigin: (origin: KeralaWorldOriginState) => void;
+  updateKeralaGeoTelemetry: (geo: KeralaGeoTelemetryState) => void;
+  setActiveKeralaRoute: (route: KeralaComputedRoute | null) => void;
+  deployToKeralaLocation: (lat: number, lon: number, label: string, yaw?: number) => void;
+  deployToMud01Hub: () => void;
   hydrateFromStorage: (data: {
     vehicleId?: string;
     odometerKm: number;
     moneyInr?: number;
     discoveredLandmarks: string[];
+    discoveredDistricts?: string[];
+    keralaGeoPosition?: {
+      worldX: number;
+      worldZ: number;
+      lat: number;
+      lon: number;
+      districtId: string;
+    } | null;
     timeOfDay: number;
     weather: WeatherType;
     cameraMode: string;
@@ -593,6 +649,24 @@ export const useGameStore = create<GameState>((set, get) => ({
   paidTollPassReceipts: {},
   driverHandAction: { type: 'none', ts: 0 },
   safeDrivePhoneBlocked: false,
+
+  keralaWorldOrigin: { x: 0, z: 0, elevationBaseOffsetM: 0 },
+  keralaGeoTelemetry: {
+    lat: MUD01_ORIGIN_LAT,
+    lon: MUD01_ORIGIN_LON,
+    worldX: 0,
+    worldZ: 18,
+    districtId: 'kozhikode',
+    districtName: 'Kozhikode',
+    biomeLabel: 'Malabar Foothills & Laterite Midlands',
+    roadLabel: 'MUD-01 Village Valley',
+    elevationAslM: 86,
+    insideMud01: true,
+    loadedPhysicsChunks: 0,
+  },
+  discoveredDistricts: ['kozhikode'],
+  activeKeralaRoute: null,
+  keralaDeployCommand: null,
 
   telemetry: INITIAL_TELEMETRY,
 
@@ -1544,12 +1618,91 @@ export const useGameStore = create<GameState>((set, get) => ({
     return { ok: true, receipt };
   },
 
-  hydrateFromStorage: (data) =>
+  // === PHASE 16: PROJECT KERALA ACTIONS ===
+
+  setKeralaWorldOrigin: (origin) =>
+    set((s) => {
+      if (
+        Math.abs(s.keralaWorldOrigin.x - origin.x) < 0.01 &&
+        Math.abs(s.keralaWorldOrigin.z - origin.z) < 0.01 &&
+        Math.abs(s.keralaWorldOrigin.elevationBaseOffsetM - origin.elevationBaseOffsetM) < 0.01
+      ) {
+        return s;
+      }
+      return { keralaWorldOrigin: origin };
+    }),
+
+  updateKeralaGeoTelemetry: (geo) =>
+    set((s) => {
+      const newlyDiscovered =
+        geo.districtId && !s.discoveredDistricts.includes(geo.districtId);
+      if (!newlyDiscovered) {
+        return { keralaGeoTelemetry: geo };
+      }
+      return {
+        keralaGeoTelemetry: geo,
+        discoveredDistricts: [...s.discoveredDistricts, geo.districtId],
+        recentDiscovery: {
+          id: `district-${geo.districtId}`,
+          name: `Entered ${geo.districtName} District`,
+          description: `${geo.biomeLabel} · Real Kerala Geo-Zone (${geo.elevationAslM}m ASL)`,
+        },
+        moneyInr: s.moneyInr + 2000,
+      };
+    }),
+
+  setActiveKeralaRoute: (activeKeralaRoute) => set({ activeKeralaRoute }),
+
+  deployToKeralaLocation: (lat, lon, label, yaw = 0) => {
+    const pt = latLonToKeralaWorldXZ(lat, lon);
     set({
+      activePanel: 'none',
+      isPaused: false,
+      keralaDeployCommand: {
+        id: ++cmdSeq,
+        worldX: pt.x,
+        worldZ: pt.z,
+        yaw,
+        label,
+      },
+      recentMissionNotice: {
+        title: `Deployed: ${label}`,
+        detail: `Streaming live Kerala terrain & OSM roads (${lat.toFixed(4)}°N, ${lon.toFixed(4)}°E).`,
+        tone: 'info',
+        ts: Date.now(),
+      },
+    });
+  },
+
+  deployToMud01Hub: () =>
+    set({
+      activePanel: 'none',
+      isPaused: false,
+      keralaDeployCommand: {
+        id: ++cmdSeq,
+        worldX: 0,
+        worldZ: 18,
+        yaw: 0,
+        label: 'MUD-01 Village Valley (Kozhikode Foothills)',
+      },
+      recentMissionNotice: {
+        title: 'Returned to MUD-01 Village Valley',
+        detail: 'Malabar Fuels, Ghats 4x4 Garage, Toll Plazas & all 10 contracts active.',
+        tone: 'success',
+        ts: Date.now(),
+      },
+    }),
+
+  hydrateFromStorage: (data) =>
+    set((s) => ({
       activeVehicleId: data.vehicleId ? getVehicleConfigById(data.vehicleId).id : 'malabar-4x4-mk1',
       odometerKm: data.odometerKm,
       moneyInr: typeof data.moneyInr === 'number' ? data.moneyInr : STARTING_MONEY_INR,
       discoveredLandmarks: data.discoveredLandmarks,
+      discoveredDistricts:
+        Array.isArray(data.discoveredDistricts) && data.discoveredDistricts.length > 0
+          ? Array.from(new Set(['kozhikode', ...data.discoveredDistricts]))
+          : s.discoveredDistricts,
       timeOfDay: data.timeOfDay,
       weather: data.weather,
       cameraMode: normalizeSavedCamera(data.cameraMode),
@@ -1595,6 +1748,6 @@ export const useGameStore = create<GameState>((set, get) => ({
       spawnOverride: data.lastPosition
         ? { position: data.lastPosition, yaw: data.lastYaw }
         : null,
-    }),
+    })),
 }));
 

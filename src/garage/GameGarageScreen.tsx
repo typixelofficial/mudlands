@@ -75,6 +75,7 @@ import {
   type GarageCameraPreset,
 } from './GarageShowroom3D';
 import { VehicleSilhouetteSvg } from './VehicleSilhouetteSvg';
+import { KeralaFullMapModal } from '../ui/KeralaFullMapModal';
 
 export type GarageTopTab = 'garage' | 'career' | 'map' | 'vehicles' | 'settings';
 
@@ -84,7 +85,8 @@ export type PlayLaunchIntent =
   | { mode: 'new_game' }
   | { mode: 'career' }
   | { mode: 'missions'; missionId?: string }
-  | { mode: 'map'; landmarkId?: string };
+  | { mode: 'map'; landmarkId?: string }
+  | { mode: 'kerala_deploy'; lat: number; lon: number; label: string };
 
 type HydratedPlayerState = PersistedPlayerState & {
   moneyInr: number;
@@ -120,6 +122,7 @@ export function GameGarageScreen({
   const [quickCustomizeOpen, setQuickCustomizeOpen] = useState(false);
   const [fleetSubTab, setFleetSubTab] = useState<'vehicles' | 'cosmetics' | 'service'>('vehicles');
   const [fleetFilter, setFleetFilter] = useState<'all' | 'remaining' | 'owned'>('all');
+  const [mapViewMode, setMapViewMode] = useState<'kerala' | 'mud01'>('kerala');
   const [selectedLandmarkId, setSelectedLandmarkId] = useState<string>(MUD01_LANDMARKS[0].id);
   const [notice, setNotice] = useState<{ text: string; tone: 'ok' | 'warn' } | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(
@@ -1182,32 +1185,60 @@ export function GameGarageScreen({
       )}
 
       {/* ===================================================================== */}
-      {/* TAB 3: KERALA VALLEY TACTICAL MAP & REGIONS                           */}
+      {/* TAB 3: FULL 14-DISTRICT KERALA MAP + MUD-01 VILLAGE VALLEY MAP        */}
       {/* ===================================================================== */}
       {activeTab === 'map' && (
         <section className="fixed inset-x-4 sm:inset-x-8 top-20 bottom-6 z-20 max-w-6xl mx-auto bg-[#0c0f15]/94 border border-white/14 flex flex-col overflow-hidden shadow-2xl">
-          <div className="h-[3px] w-full bg-gradient-to-r from-[#f97316] to-[#facc15]" />
-          <div className="px-6 py-4 border-b border-white/10 flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h2 className="font-display text-xl font-bold tracking-[0.1em] uppercase text-white">
-                MUD-01 Village Valley · Tactical Map
-              </h2>
-              <p className="text-xs text-zinc-400 mt-0.5">
-                {savedState.discoveredLandmarks.length} of {MUD01_LANDMARKS.length} Kerala landmarks
-                discovered · Select a landmark to set GPS target and deploy
-              </p>
+          <div className="px-4 py-2.5 border-b border-white/10 bg-[#10151f] flex flex-wrap items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-1 bg-[#0a0e14] border border-white/12 p-1">
+              <button
+                type="button"
+                onClick={() => setMapViewMode('kerala')}
+                className={`px-3 py-1.5 font-display text-xs font-bold tracking-[0.1em] uppercase transition-colors ${
+                  mapViewMode === 'kerala'
+                    ? 'bg-[#f97316] text-zinc-950'
+                    : 'text-zinc-300 hover:text-white'
+                }`}
+              >
+                ALL 14 KERALA DISTRICTS (REAL OSM/DEM)
+              </button>
+              <button
+                type="button"
+                onClick={() => setMapViewMode('mud01')}
+                className={`px-3 py-1.5 font-display text-xs font-bold tracking-[0.1em] uppercase transition-colors ${
+                  mapViewMode === 'mud01'
+                    ? 'bg-[#f97316] text-zinc-950'
+                    : 'text-zinc-300 hover:text-white'
+                }`}
+              >
+                MUD-01 VILLAGE VALLEY HUB
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => onLaunchPlay({ mode: 'map', landmarkId: selectedLandmark.id })}
-              className="px-4 py-2 bg-[#f97316] hover:bg-[#fb923c] text-zinc-950 font-display text-xs font-bold tracking-[0.14em] uppercase flex items-center gap-2"
-            >
-              <Compass className="w-4 h-4" />
-              <span>SET GPS &amp; DRIVE</span>
-            </button>
+
+            {mapViewMode === 'mud01' && (
+              <button
+                type="button"
+                onClick={() => onLaunchPlay({ mode: 'map', landmarkId: selectedLandmark.id })}
+                className="px-4 py-1.5 bg-[#f97316] hover:bg-[#fb923c] text-zinc-950 font-display text-xs font-bold tracking-[0.12em] uppercase flex items-center gap-2"
+              >
+                <Compass className="w-3.5 h-3.5" />
+                <span>SET GPS &amp; DRIVE</span>
+              </button>
+            )}
           </div>
 
-          <div className="flex-1 overflow-y-auto p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {mapViewMode === 'kerala' ? (
+            <div className="flex-1 min-h-0 overflow-hidden">
+              <KeralaFullMapModal
+                mode="embedded"
+                onDeployAndLaunch={(lat, lon, label) =>
+                  onLaunchPlay({ mode: 'kerala_deploy', lat, lon, label })
+                }
+                onLaunchMud01={() => onLaunchPlay({ mode: 'free_drive' })}
+              />
+            </div>
+          ) : (
+            <div className="flex-1 overflow-y-auto p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
             {/* Interactive SVG Valley Map */}
             <div className="lg:col-span-7 bg-[#090c10] border border-white/10 p-3 flex flex-col">
               <svg viewBox="-200 -180 400 320" className="w-full flex-1 min-h-[280px]">
@@ -1366,7 +1397,8 @@ export function GameGarageScreen({
                 </div>
               </div>
             </div>
-          </div>
+            </div>
+          )}
         </section>
       )}
 

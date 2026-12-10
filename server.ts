@@ -34,8 +34,23 @@ const SESSION_TTL_MS = 1000 * 60 * 60 * 8; // 8 hours
 const DATA_DIR = path.resolve(__dirname, '.mudlands-data');
 const STORE_PATH = path.resolve(DATA_DIR, 'store.json');
 const AD_UPLOADS_DIR = path.resolve(DATA_DIR, 'ad-uploads');
+const KERALA_GEO_DIR = path.resolve(__dirname, 'src', 'world', 'kerala', 'data');
 if (!STORE_PATH.startsWith(DATA_DIR + path.sep) || !AD_UPLOADS_DIR.startsWith(DATA_DIR + path.sep)) {
   throw new Error('Invalid store path configuration.');
+}
+
+interface KeralaMapAdminConfig {
+  showCustomMud01Hub: boolean;
+  reviewNote: string;
+  corridorDistrictOverrides: Record<string, string>;
+  lastChunkCheckAt: number | null;
+  lastChunkCheckStats: {
+    spatialCells: number;
+    roadNodes: number;
+    roadEdges: number;
+    districtsVerified: number;
+    buildMs: number;
+  } | null;
 }
 
 interface AdminCredentialRecord {
@@ -52,6 +67,7 @@ interface PersistedServerStore {
   transactions: PaymentTransactionRecord[];
   entitlements: Record<string, string[]>;
   billboardAds: BillboardAdRecord[];
+  keralaMapConfig: KeralaMapAdminConfig;
 }
 
 const VALID_PLATFORMS: ReleasePlatform[] = [
@@ -196,6 +212,13 @@ function createDefaultStore(): PersistedServerStore {
     transactions: [],
     entitlements: {},
     billboardAds: [],
+    keralaMapConfig: {
+      showCustomMud01Hub: true,
+      reviewNote: 'All 14 Kerala districts imported from OpenStreetMap (ODbL) & Copernicus DEM GLO-30.',
+      corridorDistrictOverrides: {},
+      lastChunkCheckAt: null,
+      lastChunkCheckStats: null,
+    },
   };
 }
 
@@ -231,6 +254,16 @@ function loadStore(): PersistedServerStore {
         transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
         entitlements: parsed.entitlements ?? {},
         billboardAds: Array.isArray(parsed.billboardAds) ? parsed.billboardAds : [],
+        keralaMapConfig: {
+          ...fallback.keralaMapConfig,
+          ...(parsed.keralaMapConfig ?? {}),
+          corridorDistrictOverrides:
+            parsed.keralaMapConfig &&
+            typeof parsed.keralaMapConfig.corridorDistrictOverrides === 'object' &&
+            parsed.keralaMapConfig.corridorDistrictOverrides !== null
+              ? parsed.keralaMapConfig.corridorDistrictOverrides
+              : {},
+        },
       };
     }
   } catch {
@@ -583,10 +616,45 @@ async function startServer() {
 
   app.get('/api/cloud-save/status', (_req, res) => {
     res.json({
-      schemaVersion: 3,
+      schemaVersion: 4,
       localStorageEngine: 'IndexedDB (mudlands_game_db)',
       cloudSyncActive: false,
-      reason: 'Account-based cloud synchronization is prepared via schema v3 and export/import backup, and requires connecting a hosted database & authentication provider before activating.',
+      reason: 'Account-based cloud synchronization is prepared via schema v4 (with automatic v3 backup migration) and export/import backup, and requires connecting a hosted database & authentication provider before activating.',
+    });
+  });
+
+  // -------- PUBLIC PROJECT KERALA DATA MANIFEST & LICENCES --------
+
+  const ALLOWED_KERALA_JSON_FILES = new Set([
+    'kerala-manifest.json',
+    'kerala-districts.json',
+    'kerala-roads.json',
+    'kerala-pois.json',
+    'kerala-dem.json',
+  ]);
+
+  function readKeralaGeoJson<T>(filename: string): T | null {
+    if (!ALLOWED_KERALA_JSON_FILES.has(filename)) return null;
+    const resolved = path.resolve(KERALA_GEO_DIR, filename);
+    if (!resolved.startsWith(KERALA_GEO_DIR + path.sep) || !fs.existsSync(resolved)) {
+      return null;
+    }
+    try {
+      return JSON.parse(fs.readFileSync(resolved, 'utf8')) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  app.get('/api/kerala-map/manifest', (_req, res) => {
+    const manifest = readKeralaGeoJson<Record<string, unknown>>('kerala-manifest.json');
+    if (!manifest) {
+      res.status(503).json({ error: 'Kerala geographic manifest is not available.' });
+      return;
+    }
+    res.json({
+      ...manifest,
+      customMud01HubVisible: store.keralaMapConfig.showCustomMud01Hub,
     });
   });
 
@@ -1362,6 +1430,132 @@ async function startServer() {
     }
 
     res.json({ deleted: true });
+  });
+
+  // -------- OWNER-ONLY ADMIN PROJECT KERALA MAP MANAGEMENT --------
+
+  const VALID_DISTRICT_IDS = new Set([
+    'kasaragod',
+    'kannur',
+    'wayanad',
+    'kozhikode',
+    'malappuram',
+    'palakkad',
+    'thrissur',
+    'ernakulam',
+    'idukki',
+    'kottayam',
+    'alappuzha',
+    'pathanamthitta',
+    'kollam',
+    'thiruvananthapuram',
+  ]);
+
+  const VALID_CORRIDOR_IDS = new Set([
+    'kl-corridor-01',
+    'kl-corridor-02',
+    'kl-corridor-03',
+    'kl-corridor-04',
+    'kl-corridor-05',
+    'kl-corridor-06',
+    'kl-corridor-07',
+  ]);
+
+  app.get('/api/admin/kerala-map/overview', requireAdmin, (_req, res) => {
+    const manifest = readKeralaGeoJson<Record<string, unknown>>('kerala-manifest.json');
+    const files = Array.from(ALLOWED_KERALA_JSON_FILES).map((name) => {
+      const p = path.resolve(KERALA_GEO_DIR, name);
+      const exists = p.startsWith(KERALA_GEO_DIR + path.sep) && fs.existsSync(p);
+      const sizeBytes = exists ? fs.statSync(p).size : 0;
+      return { name, exists, sizeBytes };
+    });
+    res.json({
+      manifest,
+      files,
+      config: store.keralaMapConfig,
+    });
+  });
+
+  app.put('/api/admin/kerala-map/config', requireAdmin, (req, res) => {
+    const body = req.body as Partial<KeralaMapAdminConfig>;
+    const nextOverrides: Record<string, string> = {
+      ...store.keralaMapConfig.corridorDistrictOverrides,
+    };
+    if (body.corridorDistrictOverrides && typeof body.corridorDistrictOverrides === 'object') {
+      for (const [missionId, distId] of Object.entries(body.corridorDistrictOverrides)) {
+        if (
+          VALID_CORRIDOR_IDS.has(missionId) &&
+          typeof distId === 'string' &&
+          VALID_DISTRICT_IDS.has(distId)
+        ) {
+          nextOverrides[missionId] = distId;
+        }
+      }
+    }
+
+    store.keralaMapConfig = {
+      ...store.keralaMapConfig,
+      showCustomMud01Hub:
+        body.showCustomMud01Hub !== undefined
+          ? Boolean(body.showCustomMud01Hub)
+          : store.keralaMapConfig.showCustomMud01Hub,
+      reviewNote:
+        body.reviewNote !== undefined
+          ? sanitizeText(body.reviewNote, 400)
+          : store.keralaMapConfig.reviewNote,
+      corridorDistrictOverrides: nextOverrides,
+    };
+    persistStore();
+    res.json({ config: store.keralaMapConfig });
+  });
+
+  app.post('/api/admin/kerala-map/rebuild-chunks', requireAdmin, (_req, res) => {
+    const t0 = Date.now();
+    const districtsData = readKeralaGeoJson<{ districts?: unknown[] }>('kerala-districts.json');
+    const roadsData = readKeralaGeoJson<{
+      nodes?: Array<[number, number, number]>;
+      edges?: Array<[number, number, string, string, string, string, number, number, number, number, string, number[][]]>;
+    }>('kerala-roads.json');
+
+    if (!districtsData || !roadsData || !Array.isArray(roadsData.nodes) || !Array.isArray(roadsData.edges)) {
+      res.status(503).json({ error: 'Kerala geographic datasets are incomplete on disk.' });
+      return;
+    }
+
+    // Recompute 2km spatial chunk index bucket distribution across all imported OSM edges
+    const cellSet = new Set<string>();
+    const cellDeg = 0.018; // ~2 km
+    for (let i = 0; i < roadsData.edges.length; i++) {
+      const e = roadsData.edges[i];
+      const nu = roadsData.nodes[e[0]];
+      const nv = roadsData.nodes[e[1]];
+      if (!nu || !nv) continue;
+      const gx0 = Math.floor(Math.min(nu[1], nv[1]) / cellDeg);
+      const gx1 = Math.floor(Math.max(nu[1], nv[1]) / cellDeg);
+      const gy0 = Math.floor(Math.min(nu[2], nv[2]) / cellDeg);
+      const gy1 = Math.floor(Math.max(nu[2], nv[2]) / cellDeg);
+      for (let gx = gx0; gx <= gx1; gx++) {
+        for (let gy = gy0; gy <= gy1; gy++) {
+          cellSet.add(`${gx},${gy}`);
+        }
+      }
+    }
+
+    const stats = {
+      spatialCells: cellSet.size,
+      roadNodes: roadsData.nodes.length,
+      roadEdges: roadsData.edges.length,
+      districtsVerified: Array.isArray(districtsData.districts) ? districtsData.districts.length : 0,
+      buildMs: Math.max(1, Date.now() - t0),
+    };
+
+    store.keralaMapConfig = {
+      ...store.keralaMapConfig,
+      lastChunkCheckAt: Date.now(),
+      lastChunkCheckStats: stats,
+    };
+    persistStore();
+    res.json({ ok: true, stats, config: store.keralaMapConfig });
   });
 
   // -------- VITE DEV MIDDLEWARE / PRODUCTION STATIC --------

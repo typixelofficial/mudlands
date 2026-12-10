@@ -18,6 +18,8 @@
 
 export const KERALA_ORIGIN_LAT = 11.465; // Kozhikode–Wayanad foothills (MUD-01 anchor)
 export const KERALA_ORIGIN_LON = 75.945;
+export const MUD01_ORIGIN_LAT = KERALA_ORIGIN_LAT;
+export const MUD01_ORIGIN_LON = KERALA_ORIGIN_LON;
 
 export const METERS_PER_DEG_LAT = 110574;
 export const METERS_PER_DEG_LON = 111320 * Math.cos((KERALA_ORIGIN_LAT * Math.PI) / 180);

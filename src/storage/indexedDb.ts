@@ -13,9 +13,10 @@ const DB_NAME = 'mudlands_game_db';
 const DB_VERSION = 1;
 const STORE_PROFILE = 'player_state';
 const PRIMARY_KEY = 'default_driver';
+const PRE_MIGRATION_BACKUP_KEY = 'default_driver_v3_backup';
 
 export const STARTING_MONEY_INR = 15000;
-export const SAVE_SCHEMA_VERSION = 3;
+export const SAVE_SCHEMA_VERSION = 4;
 
 export const DEFAULT_PERSISTED_STATE: PersistedPlayerState = {
   id: PRIMARY_KEY,
@@ -25,6 +26,8 @@ export const DEFAULT_PERSISTED_STATE: PersistedPlayerState = {
   odometerKm: 0,
   moneyInr: STARTING_MONEY_INR,
   discoveredLandmarks: ['village-square'],
+  discoveredDistricts: ['kozhikode'],
+  keralaGeoPosition: null,
   lastPosition: null,
   lastYaw: 0,
   vehicleCondition: {
@@ -101,10 +104,29 @@ export async function loadPlayerState(): Promise<PersistedPlayerState> {
         const savedComps = result.vehicleCondition?.components;
         const defaultCareer = createDefaultCareerState();
         const savedCareer = result.career;
+
+        // Non-destructive v3 -> v4 migration: snapshot original save once before upgrading
+        if ((result.schemaVersion ?? 1) < SAVE_SCHEMA_VERSION) {
+          try {
+            const btx = db.transaction(STORE_PROFILE, 'readwrite');
+            btx.objectStore(STORE_PROFILE).put({
+              ...result,
+              id: PRE_MIGRATION_BACKUP_KEY,
+            });
+          } catch {
+            // Non-fatal backup write skip
+          }
+        }
+
         resolve({
           ...DEFAULT_PERSISTED_STATE,
           ...result,
           schemaVersion: SAVE_SCHEMA_VERSION,
+          discoveredDistricts:
+            Array.isArray(result.discoveredDistricts) && result.discoveredDistricts.length > 0
+              ? Array.from(new Set(['kozhikode', ...result.discoveredDistricts]))
+              : ['kozhikode'],
+          keralaGeoPosition: result.keralaGeoPosition ?? null,
           moneyInr:
             typeof result.moneyInr === 'number' && Number.isFinite(result.moneyInr)
               ? result.moneyInr
@@ -208,6 +230,7 @@ export async function savePlayerState(state: PersistedPlayerState): Promise<void
       store.put({
         ...state,
         id: PRIMARY_KEY,
+        schemaVersion: SAVE_SCHEMA_VERSION,
         updatedAt: Date.now(),
       });
       tx.oncomplete = () => resolve();
@@ -215,5 +238,29 @@ export async function savePlayerState(state: PersistedPlayerState): Promise<void
     });
   } catch {
     // Gracefully ignore persistence failures (e.g. private browsing restrictions)
+  }
+}
+
+export async function rollbackToPreMigrationBackup(): Promise<boolean> {
+  try {
+    const db = await openDatabase();
+    return await new Promise<boolean>((resolve) => {
+      const tx = db.transaction(STORE_PROFILE, 'readwrite');
+      const store = tx.objectStore(STORE_PROFILE);
+      const req = store.get(PRE_MIGRATION_BACKUP_KEY);
+      req.onsuccess = () => {
+        const backup = req.result as PersistedPlayerState | undefined;
+        if (!backup) {
+          resolve(false);
+          return;
+        }
+        store.put({ ...backup, id: PRIMARY_KEY, updatedAt: Date.now() });
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      };
+      req.onerror = () => resolve(false);
+    });
+  } catch {
+    return false;
   }
 }

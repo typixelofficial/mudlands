@@ -131,21 +131,30 @@ export function findNearestGraphNode(
 
   for (let i = 0; i < graph.nodes.length; i++) {
     const n = graph.nodes[i];
-    if (graph.adj[i].length === 0) continue;
+    const inc = graph.adj[i];
+    if (inc.length === 0) continue;
     const dLat = (n.lat - lat) * 110574;
     const dLon = (n.lon - lon) * 109100;
     let dist = Math.hypot(dLat, dLon);
+
+    // Strongly prefer nodes inside Kerala's continuous statewide connected component
+    if (graph.mainComponentMask && graph.mainComponentMask[i] === 0) {
+      dist += 150_000;
+    }
+
     if (preferMainRoad) {
       let hasMain = false;
-      const inc = graph.adj[i];
+      let hasBidirectionalOrMulti = inc.length >= 2;
       for (let k = 0; k < inc.length; k++) {
-        const hw = graph.edges[inc[k]].highway;
+        const edge = graph.edges[inc[k]];
+        const hw = edge.highway;
         if (hw === 'motorway' || hw === 'trunk' || hw === 'primary' || hw === 'secondary') {
           hasMain = true;
-          break;
         }
+        if (edge.oneway === 0) hasBidirectionalOrMulti = true;
       }
       if (!hasMain) dist += 6000;
+      if (!hasBidirectionalOrMulti) dist += 4000;
     }
     if (dist < bestScore) {
       bestScore = dist;

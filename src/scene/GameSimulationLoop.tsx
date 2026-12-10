@@ -7,9 +7,18 @@ import { inputManager } from '../input/inputManager';
 import { soundEngine } from '../audio/soundEngine';
 import { cabinMusicPlayer } from '../audio/musicPlayer';
 import { useGameStore } from '../store/useGameStore';
-import { getTerrainHeight, type WorldPropLayout } from '../world/terrain';
+import { type WorldPropLayout } from '../world/terrain';
 import { MUD01_LANDMARKS } from '../world/regions';
 import { ATM_LOCATION } from '../world/roadNetwork';
+import {
+  BIOME_VISUAL_CONFIGS,
+  findKeralaDistrictAtWorldXZ,
+  findNearestRoadAtWorldXZ,
+  getKeralaContinuousTerrainHeight,
+  getKeralaRealElevationASL,
+  loadKeralaRoadGraph,
+} from '../world/kerala/keralaGeoIndex';
+import { isInsideMud01Core, keralaWorldXZToLatLon } from '../world/kerala/projection';
 import {
   NpcTrafficController,
   checkPlayerTrafficSignal,
@@ -68,6 +77,8 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
   const lastRepairRef = useRef(0);
   const lastWinchCmdIdRef = useRef(0);
   const lastServiceCmdIdRef = useRef(0);
+  const lastKeralaDeployIdRef = useRef(0);
+  const geoTickRef = useRef(0);
   const hasPrevPosRef = useRef(false);
   const mudAccumRef = useRef(0);
 
@@ -130,6 +141,7 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
   const repairSignal = useGameStore((s) => s.repairSignal);
   const winchCommand = useGameStore((s) => s.winchCommand);
   const serviceCommand = useGameStore((s) => s.serviceCommand);
+  const keralaDeployCommand = useGameStore((s) => s.keralaDeployCommand);
   const audioMuted = useGameStore((s) => s.audioMuted);
   const audioVolume = useGameStore((s) => s.audioVolume);
   const isPaused = useGameStore((s) => s.isPaused);
@@ -239,6 +251,34 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
       simRef.current?.repairOnly();
     }
   }, [refuelSignal, repairSignal]);
+
+  // Preload Kerala OSM road graph in background for seamless road classification & GPS
+  useEffect(() => {
+    void loadKeralaRoadGraph();
+  }, []);
+
+  // Phase 16: Deploy vehicle to any real Kerala district / town or return to MUD-01
+  useEffect(() => {
+    if (
+      keralaDeployCommand &&
+      keralaDeployCommand.id > lastKeralaDeployIdRef.current &&
+      simRef.current &&
+      readyRef.current
+    ) {
+      lastKeralaDeployIdRef.current = keralaDeployCommand.id;
+      simRef.current.deployToKeralaWorldXZ(
+        keralaDeployCommand.worldX,
+        keralaDeployCommand.worldZ,
+        keralaDeployCommand.yaw
+      );
+      const origin = simRef.current.getWorldOrigin();
+      useGameStore.getState().setKeralaWorldOrigin(origin);
+      hasPrevPosRef.current = false;
+      prevTrafficPosRef.current = null;
+      vehiclePosRef.current.copy(simRef.current.frameState.position);
+      window.dispatchEvent(new Event('mudlands:flush-save'));
+    }
+  }, [keralaDeployCommand, vehiclePosRef]);
 
   // Pointer drag (Cockpit Head Look + Third-Person Glance) & Scroll Wheel Zoom (Third-Person)
   useEffect(() => {
@@ -365,6 +405,19 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
               st.career.activeMission.cargoConditionPct
             );
           }
+        }
+
+        // If a Kerala Map deploy command was queued before Rapier initialized (e.g. from Garage MAP tab), execute it now
+        if (st.keralaDeployCommand && st.keralaDeployCommand.id > lastKeralaDeployIdRef.current) {
+          lastKeralaDeployIdRef.current = st.keralaDeployCommand.id;
+          sim.deployToKeralaWorldXZ(
+            st.keralaDeployCommand.worldX,
+            st.keralaDeployCommand.worldZ,
+            st.keralaDeployCommand.yaw
+          );
+          st.setKeralaWorldOrigin(sim.getWorldOrigin());
+        } else {
+          st.setKeralaWorldOrigin(sim.getWorldOrigin());
         }
 
         const frame = sim.frameState;
@@ -529,13 +582,26 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
     _prevPos.copy(frame.position);
     hasPrevPosRef.current = true;
 
-    // 4B. Traffic Signals (5 Kerala intersections) & Obeying NPC Traffic
+    // 4B. Floating-origin sync & MUD-01 Traffic Signals + Obeying NPC Traffic
+    const worldOrigin = simRef.current.getWorldOrigin();
+    if (
+      Math.abs(state.keralaWorldOrigin.x - worldOrigin.x) > 0.01 ||
+      Math.abs(state.keralaWorldOrigin.z - worldOrigin.z) > 0.01
+    ) {
+      state.setKeralaWorldOrigin(worldOrigin);
+      hasPrevPosRef.current = false;
+      prevTrafficPosRef.current = null;
+    }
+
+    const inMud01Origin = Math.abs(worldOrigin.x) < 1 && Math.abs(worldOrigin.z) < 1;
     const evaluatedSignals = evaluateAllTrafficSignals(elapsed);
-    npcControllerRef.current.step(dt, evaluatedSignals, frame.position.x, frame.position.z);
-    trafficVisualsRef.current?.syncSignalsAndTraffic(
-      evaluatedSignals,
-      npcControllerRef.current.vehicles
-    );
+    if (inMud01Origin) {
+      npcControllerRef.current.step(dt, evaluatedSignals, frame.position.x, frame.position.z);
+      trafficVisualsRef.current?.syncSignalsAndTraffic(
+        evaluatedSignals,
+        npcControllerRef.current.vehicles
+      );
+    }
 
     // 5. STRICTLY TWO CAMERA MODES: Camera 1 = Driver Cockpit View (Default), Camera 2 = Third-Person Vehicle View
     _forward.set(0, 0, -1).applyQuaternion(frame.quaternion);
@@ -698,7 +764,12 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
       );
 
       _camDesired.copy(_camPivot).addScaledVector(_rayDir, Math.min(desiredRayLen, camDyn.collisionDist));
-      const minCamY = getTerrainHeight(_camDesired.x, _camDesired.z) + 1.15;
+      const minCamY =
+        getKeralaContinuousTerrainHeight(
+          worldOrigin.x + _camDesired.x,
+          worldOrigin.z + _camDesired.z,
+          worldOrigin.elevationBaseOffsetM
+        ) + 1.15;
       if (_camDesired.y < minCamY) _camDesired.y = minCamY;
 
       camera.position.lerp(_camDesired, 1 - Math.exp(-8.5 * dt));
@@ -812,130 +883,172 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
       const px = frame.position.x;
       const pz = frame.position.z;
 
-      // Traffic signal approach & real red-light violation enforcement
-      const prevPt = prevTrafficPosRef.current ?? { x: px, z: pz };
-      const sigCheck = checkPlayerTrafficSignal(
-        prevPt.x,
-        prevPt.z,
-        px,
-        pz,
-        _forward.x,
-        _forward.z,
-        frame.telemetry.speedKmh,
-        evaluatedSignals,
-        redLightCooldownRef.current,
-        elapsed
-      );
-      prevTrafficPosRef.current = { x: px, z: pz };
-      state.setNearestSignal(sigCheck.approach);
-      if (sigCheck.violation.violated && sigCheck.violation.signal) {
-        const violatedSig = sigCheck.violation.signal;
-        state.issueTrafficFine(violatedSig.id, violatedSig.name, violatedSig.fineInr);
+      // Phase 16: Live Continuous Kerala District, Road, Elevation & Coordinate Telemetry (~4Hz)
+      geoTickRef.current = (geoTickRef.current + 1) % 5;
+      if (geoTickRef.current === 0 && simRef.current) {
+        const globalPos = simRef.current.getContinuousWorldXZ();
+        const { lat, lon } = keralaWorldXZToLatLon(globalPos.x, globalPos.z);
+        const insideMud = isInsideMud01Core(globalPos.x, globalPos.z);
+        const dist = findKeralaDistrictAtWorldXZ(globalPos.x, globalPos.z);
+        const biomeCfg = BIOME_VISUAL_CONFIGS[dist.biomeProfile];
+        const nearRoad = insideMud
+          ? null
+          : findNearestRoadAtWorldXZ(globalPos.x, globalPos.z, 55);
+        const roadLabel = insideMud
+          ? 'MUD-01 Village Valley'
+          : nearRoad
+            ? nearRoad.edge.ref && nearRoad.edge.name
+              ? `${nearRoad.edge.ref} · ${nearRoad.edge.name}`
+              : nearRoad.edge.ref || nearRoad.edge.name || `Kerala ${nearRoad.edge.highway.toUpperCase()} Road`
+            : `${dist.name} Off-Road Terrain`;
+
+        state.updateKeralaGeoTelemetry({
+          lat,
+          lon,
+          worldX: globalPos.x,
+          worldZ: globalPos.z,
+          districtId: dist.id,
+          districtName: dist.name,
+          biomeLabel: biomeCfg.label,
+          roadLabel,
+          elevationAslM: getKeralaRealElevationASL(globalPos.x, globalPos.z),
+          insideMud01: insideMud,
+          loadedPhysicsChunks: simRef.current.getLoadedChunkColliderCount(),
+        });
       }
 
-      // Toll Plaza approach, payment prompt & auto-lowering physical barrier after passing
-      const vehicleCfg = getVehicleConfigById(state.activeVehicleId);
-      const tollEval = evaluateTollPlazaProximity(
-        px,
-        pz,
-        vehicleCfg.category,
-        state.tollBarriersOpen
-      );
-      state.setNearbyToll(tollEval.proximity);
-      for (const closePlazaId of tollEval.plazasToAutoClose) {
-        state.setTollBarrierOpen(closePlazaId, false);
-        simRef.current?.setTollBarrierOpen(closePlazaId, false);
-      }
-
-      // Phase 15: Physical 3D Toll QR Board Detection & Safe Driving Mode Scanner Progress
-      const detectedQr = evaluateTollQrDetection({
-        playerPos: [px, frame.position.y, pz],
-        playerForward: [_forward.x, _forward.y, _forward.z],
-        playerRight: [_right.x, _right.y, _right.z],
-        speedKmh: frame.telemetry.speedKmh,
-        rightWindowOpen: wa.right,
-        vehicleCategory: vehicleCfg.category,
-        barrierOpenMap: state.tollBarriersOpen,
-        paidReceipts: state.paidTollPassReceipts,
-      });
-
-      const qrSt = qrScanRef.current;
-      const phoneScannerActive =
-        state.phoneState === 'active' && state.phoneMode === 'qr_scanner';
-      const safeBlocked = phoneScannerActive && frame.telemetry.speedKmh > 8.5;
-
-      if (
-        phoneScannerActive &&
-        !safeBlocked &&
-        detectedQr &&
-        detectedQr.windowOpenEnough &&
-        detectedQr.vehicleStopped &&
-        !detectedQr.alreadyPaid
-      ) {
-        // Real proximity + alignment scan rate (~1.1s clean lock-on)
-        const scanRate = 75 + detectedQr.alignmentScore * 40;
-        qrSt.progress = Math.min(100, qrSt.progress + scanRate * 0.05);
-        const key = `${detectedQr.plazaId}:${detectedQr.qrCode}`;
-        if (qrSt.progress >= 100 && qrSt.chirpedBoardKey !== key) {
-          qrSt.chirpedBoardKey = key;
-          soundEngine.playQrScanChirp();
+      if (inMud01Origin) {
+        // Traffic signal approach & real red-light violation enforcement
+        const prevPt = prevTrafficPosRef.current ?? { x: px, z: pz };
+        const sigCheck = checkPlayerTrafficSignal(
+          prevPt.x,
+          prevPt.z,
+          px,
+          pz,
+          _forward.x,
+          _forward.z,
+          frame.telemetry.speedKmh,
+          evaluatedSignals,
+          redLightCooldownRef.current,
+          elapsed
+        );
+        prevTrafficPosRef.current = { x: px, z: pz };
+        state.setNearestSignal(sigCheck.approach);
+        if (sigCheck.violation.violated && sigCheck.violation.signal) {
+          const violatedSig = sigCheck.violation.signal;
+          state.issueTrafficFine(violatedSig.id, violatedSig.name, violatedSig.fineInr);
         }
-      } else if (!detectedQr || !phoneScannerActive || safeBlocked) {
-        qrSt.progress = Math.max(0, qrSt.progress - 120 * 0.05);
-        if (!detectedQr) qrSt.chirpedBoardKey = '';
-      }
-      state.setQrScanState(detectedQr, Math.round(qrSt.progress), safeBlocked);
 
-      // Kerala Grameen ATM proximity detection
-      const nearAtm = Math.hypot(px - ATM_LOCATION.x, pz - ATM_LOCATION.z) <= ATM_LOCATION.radius;
-      if (state.nearAtmZone !== nearAtm) {
-        state.setNearAtmZone(nearAtm);
-      }
+        // Toll Plaza approach, payment prompt & auto-lowering physical barrier after passing
+        const vehicleCfg = getVehicleConfigById(state.activeVehicleId);
+        const tollEval = evaluateTollPlazaProximity(
+          px,
+          pz,
+          vehicleCfg.category,
+          state.tollBarriersOpen
+        );
+        state.setNearbyToll(tollEval.proximity);
+        for (const closePlazaId of tollEval.plazasToAutoClose) {
+          state.setTollBarrierOpen(closePlazaId, false);
+          simRef.current?.setTollBarrierOpen(closePlazaId, false);
+        }
 
-      // Active Cargo Mission pickup loading, mud tracking & delivery completion
-      const missionRt = state.career.activeMission;
-      if (missionRt) {
-        const mDef = getMissionById(missionRt.missionId);
-        if (mDef) {
-          const mudDelta = mudAccumRef.current;
+        // Phase 15: Physical 3D Toll QR Board Detection & Safe Driving Mode Scanner Progress
+        const detectedQr = evaluateTollQrDetection({
+          playerPos: [px, frame.position.y, pz],
+          playerForward: [_forward.x, _forward.y, _forward.z],
+          playerRight: [_right.x, _right.y, _right.z],
+          speedKmh: frame.telemetry.speedKmh,
+          rightWindowOpen: wa.right,
+          vehicleCategory: vehicleCfg.category,
+          barrierOpenMap: state.tollBarriersOpen,
+          paidReceipts: state.paidTollPassReceipts,
+        });
+
+        const qrSt = qrScanRef.current;
+        const phoneScannerActive =
+          state.phoneState === 'active' && state.phoneMode === 'qr_scanner';
+        const safeBlocked = phoneScannerActive && frame.telemetry.speedKmh > 8.5;
+
+        if (
+          phoneScannerActive &&
+          !safeBlocked &&
+          detectedQr &&
+          detectedQr.windowOpenEnough &&
+          detectedQr.vehicleStopped &&
+          !detectedQr.alreadyPaid
+        ) {
+          // Real proximity + alignment scan rate (~1.1s clean lock-on)
+          const scanRate = 75 + detectedQr.alignmentScore * 40;
+          qrSt.progress = Math.min(100, qrSt.progress + scanRate * 0.05);
+          const key = `${detectedQr.plazaId}:${detectedQr.qrCode}`;
+          if (qrSt.progress >= 100 && qrSt.chirpedBoardKey !== key) {
+            qrSt.chirpedBoardKey = key;
+            soundEngine.playQrScanChirp();
+          }
+        } else if (!detectedQr || !phoneScannerActive || safeBlocked) {
+          qrSt.progress = Math.max(0, qrSt.progress - 120 * 0.05);
+          if (!detectedQr) qrSt.chirpedBoardKey = '';
+        }
+        state.setQrScanState(detectedQr, Math.round(qrSt.progress), safeBlocked);
+
+        // Kerala Grameen ATM proximity detection
+        const nearAtm = Math.hypot(px - ATM_LOCATION.x, pz - ATM_LOCATION.z) <= ATM_LOCATION.radius;
+        if (state.nearAtmZone !== nearAtm) {
+          state.setNearAtmZone(nearAtm);
+        }
+
+        // Active Cargo Mission pickup loading, mud tracking & delivery completion
+        const missionRt = state.career.activeMission;
+        if (missionRt) {
+          const mDef = getMissionById(missionRt.missionId);
+          if (mDef) {
+            const mudDelta = mudAccumRef.current;
+            mudAccumRef.current = 0;
+            state.updateActiveMissionProgress(0.05, mudDelta, frame.telemetry.cargo.conditionPct);
+
+            if (!missionRt.cargoLoaded) {
+              const distPickup = Math.hypot(px - mDef.pickup.x, pz - mDef.pickup.z);
+              if (distPickup <= mDef.pickup.radius && frame.telemetry.speedKmh < 18) {
+                state.markActiveMissionLoaded();
+              }
+            } else {
+              const distDelivery = Math.hypot(px - mDef.delivery.x, pz - mDef.delivery.z);
+              if (distDelivery <= mDef.delivery.radius && frame.telemetry.speedKmh < 18) {
+                state.completeActiveMission();
+                simRef.current?.setCargoLoad(false, null, 0, false, 100);
+              }
+            }
+          }
+        } else {
           mudAccumRef.current = 0;
-          state.updateActiveMissionProgress(0.05, mudDelta, frame.telemetry.cargo.conditionPct);
+        }
 
-          if (!missionRt.cargoLoaded) {
-            const distPickup = Math.hypot(px - mDef.pickup.x, pz - mDef.pickup.z);
-            if (distPickup <= mDef.pickup.radius && frame.telemetry.speedKmh < 18) {
-              state.markActiveMissionLoaded();
-            }
-          } else {
-            const distDelivery = Math.hypot(px - mDef.delivery.x, pz - mDef.delivery.z);
-            if (distDelivery <= mDef.delivery.radius && frame.telemetry.speedKmh < 18) {
-              state.completeActiveMission();
-              simRef.current?.setCargoLoad(false, null, 0, false, 100);
-            }
+        // Service station proximity detection
+        const distFuel = Math.hypot(px - propsLayout.fuelStation.x, pz - propsLayout.fuelStation.z);
+        const distGarage = Math.hypot(px - propsLayout.repairGarage.x, pz - propsLayout.repairGarage.z);
+        const nextZone: 'none' | 'fuel' | 'garage' =
+          distFuel < 10.5 ? 'fuel' : distGarage < 10.5 ? 'garage' : 'none';
+        if (state.serviceZoneHint !== nextZone) {
+          state.setServiceZoneHint(nextZone);
+        }
+
+        for (const lm of MUD01_LANDMARKS) {
+          if (state.discoveredLandmarks.includes(lm.id)) continue;
+          if (Math.hypot(px - lm.x, pz - lm.z) <= lm.radius) {
+            state.markLandmarkDiscovered({
+              id: lm.id,
+              name: lm.name,
+              description: lm.description,
+            });
           }
         }
       } else {
-        mudAccumRef.current = 0;
-      }
-
-      // Service station proximity detection
-      const distFuel = Math.hypot(px - propsLayout.fuelStation.x, pz - propsLayout.fuelStation.z);
-      const distGarage = Math.hypot(px - propsLayout.repairGarage.x, pz - propsLayout.repairGarage.z);
-      const nextZone: 'none' | 'fuel' | 'garage' =
-        distFuel < 10.5 ? 'fuel' : distGarage < 10.5 ? 'garage' : 'none';
-      if (state.serviceZoneHint !== nextZone) {
-        state.setServiceZoneHint(nextZone);
-      }
-
-      for (const lm of MUD01_LANDMARKS) {
-        if (state.discoveredLandmarks.includes(lm.id)) continue;
-        if (Math.hypot(px - lm.x, pz - lm.z) <= lm.radius) {
-          state.markLandmarkDiscovered({
-            id: lm.id,
-            name: lm.name,
-            description: lm.description,
-          });
-        }
+        // Outside MUD-01 hub: clear MUD-01-only proximity indicators cleanly
+        if (state.nearestSignal) state.setNearestSignal(null);
+        if (state.nearbyToll) state.setNearbyToll(null);
+        if (state.nearAtmZone) state.setNearAtmZone(false);
+        if (state.serviceZoneHint !== 'none') state.setServiceZoneHint('none');
       }
     }
   });

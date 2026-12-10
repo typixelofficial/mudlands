@@ -10,6 +10,7 @@ import { KeralaRoadInfrastructure } from './KeralaRoadInfrastructure';
 import { TollPlazaWorld } from './TollPlazaWorld';
 import { BillboardAdSystem } from './BillboardAdSystem';
 import { KeralaLivingWorldNpcs } from './KeralaLivingWorldNpcs';
+import { KeralaWorldStreamer } from './KeralaWorldStreamer';
 import { GameSimulationLoop } from './GameSimulationLoop';
 
 /**
@@ -21,9 +22,13 @@ export function MudlandsCanvas() {
   const isSoftwareGl = useMemo(() => detectSoftwareGl(), []);
   const graphicsQuality = useGameStore((s) => s.graphicsQuality);
   const resolutionScale = useGameStore((s) => s.displaySettings.resolutionScale);
+  const keralaWorldOrigin = useGameStore((s) => s.keralaWorldOrigin);
   const propsLayout = useMemo(() => generateMud01Props(), []);
   const vehiclePosRef = useRef(new THREE.Vector3(0, 2.5, 18));
   const [contextLost, setContextLost] = useState(false);
+
+  const showMud01 =
+    Math.abs(keralaWorldOrigin.x) < 1 && Math.abs(keralaWorldOrigin.z) < 1;
 
   if (contextLost) {
     return (
@@ -57,7 +62,7 @@ export function MudlandsCanvas() {
       <Canvas
         shadows={enableShadows}
         dpr={dpr}
-        camera={{ fov: 64, near: 0.06, far: 600, position: [0, 5.5, 26] }}
+        camera={{ fov: 64, near: 0.06, far: 950, position: [0, 5.5, 26] }}
         gl={{
           antialias: !isSoftwareGl,
           powerPreference: 'high-performance',
@@ -85,11 +90,16 @@ export function MudlandsCanvas() {
         }}
       >
         <EnvironmentRig vehiclePosRef={vehiclePosRef} />
-        <VillageValleyWorld propsLayout={propsLayout} />
-        <KeralaRoadInfrastructure />
-        <TollPlazaWorld />
-        <BillboardAdSystem vehiclePosRef={vehiclePosRef} />
-        <KeralaLivingWorldNpcs propsLayout={propsLayout} vehiclePosRef={vehiclePosRef} />
+        {showMud01 && (
+          <>
+            <VillageValleyWorld propsLayout={propsLayout} />
+            <KeralaRoadInfrastructure />
+            <TollPlazaWorld />
+            <BillboardAdSystem vehiclePosRef={vehiclePosRef} />
+            <KeralaLivingWorldNpcs propsLayout={propsLayout} vehiclePosRef={vehiclePosRef} />
+          </>
+        )}
+        <KeralaWorldStreamer vehiclePosRef={vehiclePosRef} />
         <GameSimulationLoop propsLayout={propsLayout} vehiclePosRef={vehiclePosRef} />
       </Canvas>
     </div>

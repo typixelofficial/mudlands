@@ -234,6 +234,8 @@ export function GameHUD({ onOpenGarage }: { onOpenGarage?: () => void }) {
   const closeDriverPhone = useGameStore((s) => s.closeDriverPhone);
   const phoneState = useGameStore((s) => s.phoneState);
   const detectedQrBoard = useGameStore((s) => s.detectedQrBoard);
+  const keralaGeoTelemetry = useGameStore((s) => s.keralaGeoTelemetry);
+  const activeKeralaRoute = useGameStore((s) => s.activeKeralaRoute);
 
   // Interactive HUD pedal, steer & handbrake state
   const [activeSteerBtn, setActiveSteerBtn] = useState<'left' | 'right' | null>(null);
@@ -607,9 +609,9 @@ export function GameHUD({ onOpenGarage }: { onOpenGarage?: () => void }) {
       >
         <button
           type="button"
-          onClick={() => togglePanel('regions')}
-          title="Open Full Valley Map & Landmarks"
-          aria-label="Open Valley Map"
+          onClick={() => togglePanel('kerala_map')}
+          title="Open Full 14-District Kerala Map & GPS Router (K)"
+          aria-label="Open Kerala Map"
           className="relative group rounded-2xl overflow-hidden border-[1.5px] border-white/35 bg-[#101c14] shadow-2xl transition-transform active:scale-95"
           style={{ width: radarSize, height: radarSize }}
         >
@@ -896,6 +898,32 @@ export function GameHUD({ onOpenGarage }: { onOpenGarage?: () => void }) {
             </div>
           </div>
         )}
+
+        {/* Phase 16: Compact Live Kerala District, Road, Altitude & GPS Route Chip */}
+        <button
+          type="button"
+          onClick={() => togglePanel('kerala_map')}
+          title="Open Full 14-District Kerala Open World Map (K)"
+          className="text-left max-w-[196px] px-2.5 py-1.5 rounded-lg bg-black/82 hover:bg-black/92 border border-white/18 hover:border-orange-400/60 text-[10px] font-mono text-zinc-200 transition-colors space-y-0.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[#facc15] font-bold uppercase truncate">
+              {keralaGeoTelemetry.districtName}
+            </span>
+            <span className="text-sky-300 tabular-nums shrink-0">
+              {keralaGeoTelemetry.elevationAslM}m ASL
+            </span>
+          </div>
+          <div className="text-[9.5px] text-zinc-300 truncate">
+            {keralaGeoTelemetry.roadLabel}
+          </div>
+          {activeKeralaRoute && activeKeralaRoute.ok && (
+            <div className="text-[9px] text-emerald-300 truncate pt-0.5 border-t border-white/10">
+              GPS: {activeKeralaRoute.totalDistanceKm.toFixed(1)} km ·{' '}
+              {activeKeralaRoute.districtsCrossed[activeKeralaRoute.districtsCrossed.length - 1]}
+            </div>
+          )}
+        </button>
 
         {/* Compact Live Fuel Economy & Range Chip */}
         <div className="px-2.5 py-1 rounded-lg bg-black/78 border border-white/15 text-[10px] font-mono text-zinc-200 tabular-nums flex items-center gap-2">

@@ -367,6 +367,14 @@ export interface PersistedPlayerState {
   odometerKm: number;
   moneyInr?: number;
   discoveredLandmarks: string[];
+  discoveredDistricts?: string[];
+  keralaGeoPosition?: {
+    worldX: number;
+    worldZ: number;
+    lat: number;
+    lon: number;
+    districtId: string;
+  } | null;
   lastPosition: [number, number, number] | null;
   lastYaw: number;
   vehicleCondition?: PersistedVehicleCondition;

@@ -10,7 +10,10 @@
 import districtsJson from './data/kerala-districts.json';
 import demJson from './data/kerala-dem.json';
 import poisJson from './data/kerala-pois.json';
-import { getTerrainHeight as getMud01Height, classifySurfaceAt as getMud01Surface } from '../terrain';
+import {
+  getTerrainHeight as getMud01Height,
+  sampleTerrainSurface as getMud01TerrainSample,
+} from '../terrain';
 import type { SurfaceType } from '../../types/game';
 import type {
   KeralaBiomeProfile,
@@ -150,6 +153,7 @@ function smoothNoise2D(x: number, z: number): number {
 const ORIGIN_DEM_BASE_M = sampleCopernicusDemMeters(11.465, 75.945);
 
 export interface BiomeVisualConfig {
+  label: string;
   groundBaseHex: string;
   hillHex: string;
   soilHex: string;
@@ -164,6 +168,7 @@ export interface BiomeVisualConfig {
 
 export const BIOME_VISUAL_CONFIGS: Record<KeralaBiomeProfile, BiomeVisualConfig> = {
   northern_laterite_coastal: {
+    label: 'Northern Laterite & Coastal',
     groundBaseHex: '#5a6e39',
     hillHex: '#7d4d31',
     soilHex: '#944a2a',
@@ -176,6 +181,7 @@ export const BIOME_VISUAL_CONFIGS: Record<KeralaBiomeProfile, BiomeVisualConfig>
     microReliefScaleM: 3.4,
   },
   malabar_hills_plantations: {
+    label: 'Malabar Hills & Plantations',
     groundBaseHex: '#486631',
     hillHex: '#3f572a',
     soilHex: '#7f4427',
@@ -188,6 +194,7 @@ export const BIOME_VISUAL_CONFIGS: Record<KeralaBiomeProfile, BiomeVisualConfig>
     microReliefScaleM: 4.8,
   },
   wayanad_mountain_forest: {
+    label: 'Wayanad Mountain Forest',
     groundBaseHex: '#37592c',
     hillHex: '#2f4b25',
     soilHex: '#634029',
@@ -200,6 +207,7 @@ export const BIOME_VISUAL_CONFIGS: Record<KeralaBiomeProfile, BiomeVisualConfig>
     microReliefScaleM: 7.2,
   },
   palakkad_gap_plains: {
+    label: 'Palakkad Gap & Paddy Plains',
     groundBaseHex: '#6f7e3c',
     hillHex: '#7c7848',
     soilHex: '#8d653d',
@@ -212,6 +220,7 @@ export const BIOME_VISUAL_CONFIGS: Record<KeralaBiomeProfile, BiomeVisualConfig>
     microReliefScaleM: 2.2,
   },
   central_towns_rivers: {
+    label: 'Central Towns & River Basins',
     groundBaseHex: '#4d6a34',
     hillHex: '#4b5e36',
     soilHex: '#7c4e31',
@@ -224,6 +233,7 @@ export const BIOME_VISUAL_CONFIGS: Record<KeralaBiomeProfile, BiomeVisualConfig>
     microReliefScaleM: 2.8,
   },
   idukki_high_range: {
+    label: 'Idukki High-Range Ghats',
     groundBaseHex: '#3a6630',
     hillHex: '#2b4f26',
     soilHex: '#5f3f29',
@@ -236,6 +246,7 @@ export const BIOME_VISUAL_CONFIGS: Record<KeralaBiomeProfile, BiomeVisualConfig>
     microReliefScaleM: 9.5,
   },
   alappuzha_backwaters: {
+    label: 'Alappuzha Backwaters & Kuttanad',
     groundBaseHex: '#507234',
     hillHex: '#466830',
     soilHex: '#5d533c',
@@ -248,6 +259,7 @@ export const BIOME_VISUAL_CONFIGS: Record<KeralaBiomeProfile, BiomeVisualConfig>
     microReliefScaleM: 0.85,
   },
   southern_coastal_hills: {
+    label: 'Southern Coastal & Rubber Hills',
     groundBaseHex: '#526e37',
     hillHex: '#5a5f34',
     soilHex: '#8c5332',
@@ -274,9 +286,11 @@ export interface KeralaRoadGraph {
   spatialGrid: Map<string, number[]>;
   gridCellSizeM: number;
   districtEdgeCounts: Record<string, number>;
+  // 1 if node belongs to Kerala's main statewide connected road network, 0 for isolated stubs
+  mainComponentMask: Uint8Array;
 }
 
-interface RawRoadJson {
+export interface RawRoadJson {
   highwayTypes: KeralaHighwayClass[];
   districtIds: string[];
   nodes: Array<[number, number, number, number]>;
@@ -393,6 +407,46 @@ export function buildRoadGraphFromRaw(raw: RawRoadJson): KeralaRoadGraph {
     }
   }
 
+  // Identify Kerala's main connected road network component so GPS snapping
+  // never lands on tiny 2-node isolated secondary/track stubs
+  const compId = new Int32Array(nodes.length).fill(-1);
+  let bestComp = -1;
+  let bestCompSize = 0;
+  let nextComp = 0;
+  const bfsQueue = new Int32Array(nodes.length);
+
+  for (let start = 0; start < nodes.length; start++) {
+    if (compId[start] !== -1 || adj[start].length === 0) continue;
+    const cid = nextComp++;
+    let head = 0;
+    let tail = 0;
+    compId[start] = cid;
+    bfsQueue[tail++] = start;
+    while (head < tail) {
+      const cur = bfsQueue[head++];
+      const inc = adj[cur];
+      for (let k = 0; k < inc.length; k++) {
+        const edge = edges[inc[k]];
+        const nxt = edge.u === cur ? edge.v : edge.u;
+        if (compId[nxt] === -1) {
+          compId[nxt] = cid;
+          bfsQueue[tail++] = nxt;
+        }
+      }
+    }
+    if (tail > bestCompSize) {
+      bestCompSize = tail;
+      bestComp = cid;
+    }
+  }
+
+  const mainComponentMask = new Uint8Array(nodes.length);
+  if (bestComp !== -1) {
+    for (let i = 0; i < nodes.length; i++) {
+      if (compId[i] === bestComp) mainComponentMask[i] = 1;
+    }
+  }
+
   return {
     nodes,
     edges,
@@ -400,6 +454,7 @@ export function buildRoadGraphFromRaw(raw: RawRoadJson): KeralaRoadGraph {
     spatialGrid,
     gridCellSizeM: SPATIAL_CELL_M,
     districtEdgeCounts,
+    mainComponentMask,
   };
 }
 
@@ -620,7 +675,7 @@ export function classifyKeralaSurfaceAt(
   rainWetness = 0
 ): SurfaceType {
   if (isInsideMud01Core(worldX, worldZ)) {
-    return getMud01Surface(worldX, worldZ, rainWetness);
+    return getMud01TerrainSample(worldX, worldZ, rainWetness).surface;
   }
 
   const nearRoad = findNearestRoadAtWorldXZ(worldX, worldZ, 16);
