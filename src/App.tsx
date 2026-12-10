@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { MudlandsCanvas } from './scene/MudlandsCanvas';
 import { GameHUD } from './ui/GameHUD';
 import { EnvironmentDrawer } from './ui/EnvironmentDrawer';
@@ -14,28 +14,49 @@ import { MissionsAndCareerModal } from './ui/MissionsAndCareerModal';
 import { OfficialWebsite } from './website/OfficialWebsite';
 import { LegalPages } from './website/LegalPages';
 import { AdminDashboard } from './website/AdminDashboard';
-import { OutOfGameGarage } from './website/OutOfGameGarage';
+import {
+  GameGarageScreen,
+  type GarageTopTab,
+  type PlayLaunchIntent,
+} from './garage/GameGarageScreen';
+import { MainGameMenu } from './garage/MainGameMenu';
 import { useGameStore } from './store/useGameStore';
 import { loadPlayerState, savePlayerState } from './storage/indexedDb';
-import { detectRuntimePlatform, trackAnonymousEvent } from './storage/cloudSaveMigration';
+import { trackAnonymousEvent } from './storage/cloudSaveMigration';
 import { soundEngine } from './audio/soundEngine';
 import { cabinMusicPlayer } from './audio/musicPlayer';
 
 function resolveInitialRoute(): string {
   if (typeof window === 'undefined') return '/';
-  const platform = detectRuntimePlatform();
-  // Native Android (Capacitor) and Windows (Tauri) builds launch directly into the playable 3D simulator
-  if (platform === 'android' || platform === 'windows') {
-    return '/play';
-  }
   const p = window.location.pathname || '/';
-  if (p === '/play' || p === '/garage' || p === '/privacy' || p === '/terms' || p === '/admin') {
+  if (
+    p === '/play' ||
+    p === '/menu' ||
+    p === '/garage' ||
+    p === '/website' ||
+    p === '/privacy' ||
+    p === '/terms' ||
+    p === '/admin'
+  ) {
     return p;
   }
   return '/';
 }
 
-function MudlandsGameShell({ onNavigate }: { onNavigate: (path: string) => void }) {
+function MudlandsGameShell({
+  onNavigate,
+  launchIntent,
+  onConsumeLaunchIntent,
+}: {
+  onNavigate: (path: string) => void;
+  launchIntent: PlayLaunchIntent | null;
+  onConsumeLaunchIntent: () => void;
+}) {
+  const launchIntentRef = useRef(launchIntent);
+  const consumeIntentRef = useRef(onConsumeLaunchIntent);
+  launchIntentRef.current = launchIntent;
+  consumeIntentRef.current = onConsumeLaunchIntent;
+
   // Hydrate progress, wallet, vehicle condition, cosmetics & settings from IndexedDB on boot and persist periodically
   useEffect(() => {
     let active = true;
@@ -54,7 +75,8 @@ function MudlandsGameShell({ onNavigate }: { onNavigate: (path: string) => void 
 
     loadPlayerState().then((saved) => {
       if (!active) return;
-      useGameStore.getState().hydrateFromStorage({
+      const st = useGameStore.getState();
+      st.hydrateFromStorage({
         vehicleId: saved.vehicleId,
         odometerKm: saved.odometerKm,
         moneyInr: saved.moneyInr,
@@ -76,6 +98,34 @@ function MudlandsGameShell({ onNavigate }: { onNavigate: (path: string) => void 
         displaySettings: saved.displaySettings,
         analyticsConsent: saved.analyticsConsent,
       });
+
+      // Apply exact launch mode chosen from 3D Garage or Main Game Menu
+      const pendingIntent = launchIntentRef.current;
+      if (pendingIntent) {
+        const latest = useGameStore.getState();
+        latest.setPaused(false);
+        if (pendingIntent.mode === 'career') {
+          latest.openPanel('missions');
+        } else if (pendingIntent.mode === 'missions') {
+          if (pendingIntent.missionId) {
+            latest.startMission(pendingIntent.missionId);
+            latest.closePanels();
+          } else {
+            latest.openPanel('missions');
+          }
+        } else if (pendingIntent.mode === 'map') {
+          if (pendingIntent.landmarkId) {
+            latest.setNavigationTargetId(pendingIntent.landmarkId);
+            latest.closePanels();
+          } else {
+            latest.openPanel('regions');
+          }
+        } else {
+          latest.closePanels();
+        }
+        consumeIntentRef.current();
+      }
+
       if (saved.analyticsConsent === 'granted') {
         trackAnonymousEvent('granted', 'session_start');
         trackAnonymousEvent('granted', 'vehicle_used', saved.vehicleId || 'malabar-4x4-mk1');
@@ -349,12 +399,15 @@ function MudlandsGameShell({ onNavigate }: { onNavigate: (path: string) => void 
     };
   }, []);
 
-  const isNative = detectRuntimePlatform() !== 'web';
-
   return (
     <main className="relative w-full h-full overflow-hidden bg-[#0e1013]">
       <MudlandsCanvas />
-      <GameHUD onOpenGarage={() => onNavigate('/garage')} />
+      <GameHUD
+        onOpenGarage={() => {
+          window.dispatchEvent(new Event('mudlands:flush-save'));
+          onNavigate('/');
+        }}
+      />
       <EnvironmentDrawer />
       <VehicleDiagnosticsDrawer />
       <ServiceStationModal />
@@ -362,10 +415,13 @@ function MudlandsGameShell({ onNavigate }: { onNavigate: (path: string) => void 
       <InGamePhoneModal />
       <MissionsAndCareerModal />
       <PauseAndSettingsModal
-        onNavigateHome={isNative ? undefined : () => onNavigate('/')}
+        onNavigateHome={() => {
+          window.dispatchEvent(new Event('mudlands:flush-save'));
+          onNavigate('/menu');
+        }}
         onNavigateGarage={() => {
           window.dispatchEvent(new Event('mudlands:flush-save'));
-          onNavigate('/garage');
+          onNavigate('/');
         }}
       />
       <MusicPlayerWidget />
@@ -377,11 +433,15 @@ function MudlandsGameShell({ onNavigate }: { onNavigate: (path: string) => void 
 
 export default function App() {
   const [route, setRoute] = useState<string>(resolveInitialRoute);
+  const [garageInitialTab, setGarageInitialTab] = useState<GarageTopTab>('garage');
+  const [launchIntent, setLaunchIntent] = useState<PlayLaunchIntent | null>(null);
 
   const navigate = useCallback((nextPath: string) => {
     const normalized =
       nextPath === '/play' ||
+      nextPath === '/menu' ||
       nextPath === '/garage' ||
+      nextPath === '/website' ||
       nextPath === '/privacy' ||
       nextPath === '/terms' ||
       nextPath === '/admin'
@@ -393,6 +453,18 @@ export default function App() {
     setRoute(normalized);
   }, []);
 
+  const handleLaunchPlay = useCallback(
+    (intent: PlayLaunchIntent) => {
+      setLaunchIntent(intent);
+      navigate('/play');
+    },
+    [navigate]
+  );
+
+  const handleConsumeLaunchIntent = useCallback(() => {
+    setLaunchIntent(null);
+  }, []);
+
   useEffect(() => {
     const onPopState = () => {
       setRoute(resolveInitialRoute());
@@ -402,10 +474,31 @@ export default function App() {
   }, []);
 
   if (route === '/play') {
-    return <MudlandsGameShell onNavigate={navigate} />;
+    return (
+      <MudlandsGameShell
+        onNavigate={navigate}
+        launchIntent={launchIntent}
+        onConsumeLaunchIntent={handleConsumeLaunchIntent}
+      />
+    );
   }
-  if (route === '/garage') {
-    return <OutOfGameGarage onNavigate={navigate} />;
+  if (route === '/menu') {
+    return (
+      <MainGameMenu
+        onBackToGarage={() => {
+          setGarageInitialTab('garage');
+          navigate('/');
+        }}
+        onOpenGarageSettings={() => {
+          setGarageInitialTab('settings');
+          navigate('/');
+        }}
+        onLaunchPlay={handleLaunchPlay}
+      />
+    );
+  }
+  if (route === '/website') {
+    return <OfficialWebsite onNavigate={navigate} />;
   }
   if (route === '/privacy') {
     return <LegalPages page="privacy" onNavigate={navigate} />;
@@ -416,5 +509,13 @@ export default function App() {
   if (route === '/admin') {
     return <AdminDashboard onNavigate={navigate} />;
   }
-  return <OfficialWebsite onNavigate={navigate} />;
+
+  // Default opening screen ('/' and '/garage'): Full-Screen 3D Game Garage
+  return (
+    <GameGarageScreen
+      initialTab={garageInitialTab}
+      onStartGame={() => navigate('/menu')}
+      onLaunchPlay={handleLaunchPlay}
+    />
+  );
 }

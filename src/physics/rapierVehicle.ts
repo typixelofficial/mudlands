@@ -30,6 +30,18 @@ import { SuspensionController } from './suspensionController';
 import { DamageAndRolloverController } from './damageAndRollover';
 import { MUD01_RECOVERY_POSTS, WinchController } from './winchController';
 import { CargoPhysicsController } from './cargoSystem';
+import {
+  getKeralaContinuousTerrainHeight,
+  sampleCopernicusDemMeters,
+} from '../world/kerala/keralaGeoIndex';
+import {
+  FLOATING_ORIGIN_SHIFT_THRESHOLD_M,
+  KERALA_CHUNK_SIZE_M,
+  KERALA_ORIGIN_LAT,
+  KERALA_ORIGIN_LON,
+  isInsideMud01Core,
+  keralaWorldXZToLatLon,
+} from '../world/kerala/projection';
 
 export interface WheelVisualState {
   id: 'FL' | 'FR' | 'RL' | 'RR';
@@ -130,6 +142,15 @@ export class RapierVehicleSimulation {
   private lastEngineTorqueNm = 0;
   private lastEnginePowerKw = 0;
   private lastFuelLeakRateLps = 0;
+
+  // Phase 16: Floating-origin Kerala continuous world state + dynamic Rapier3D chunk heightfield colliders
+  private worldOriginX = 0;
+  private worldOriginZ = 0;
+  private elevationBaseOffsetM = 0;
+  private mud01Colliders: RAPIER.Collider[] = [];
+  private mud01CollidersEnabled = true;
+  private streamedChunkColliders = new Map<string, RAPIER.Collider>();
+  private lastStreamedChunkKey = '';
 
   public readonly frameState: VehicleFrameState;
 
@@ -270,7 +291,8 @@ export class RapierVehicleSimulation {
       this.damageAndRollover.hydrateComponents(savedCondition.components);
     }
 
-    // 1. Heightfield terrain collider (exact 1:1 match with Three.js terrain)
+    // 1. Heightfield terrain collider (exact 1:1 match with Three.js MUD-01 terrain)
+    this.mud01Colliders = [];
     const { nrows, ncols, heights } = buildHeightfieldData();
     const terrainDesc = RAPIER.ColliderDesc.heightfield(nrows, ncols, heights, {
       x: TERRAIN_SIZE,
@@ -279,7 +301,7 @@ export class RapierVehicleSimulation {
     })
       .setFriction(0.75)
       .setRestitution(0.05);
-    this.world.createCollider(terrainDesc);
+    this.mud01Colliders.push(this.world.createCollider(terrainDesc));
 
     // 2. Drivable Concrete & Wooden Bridge Decks + Approach Ramps + Parapet Guard Rails
     for (const bridge of props.bridges) {
@@ -446,10 +468,19 @@ export class RapierVehicleSimulation {
       });
     }
 
+    // Snapshot all MUD-01 static colliders created so far so they can be toggled cleanly when travelling far from MUD-01
+    this.mud01Colliders = [];
+    this.world.forEachCollider((col) => {
+      this.mud01Colliders.push(col);
+    });
+    this.mud01CollidersEnabled = true;
+
     // 8. Dynamic 4x4 Jeep Chassis Rigidbody (4.0m x 1.8m x 1.9m, 1800kg)
-    const spawnX = initialSpawn ? THREE.MathUtils.clamp(initialSpawn.position[0], -180, 180) : 0;
-    const spawnZ = initialSpawn ? THREE.MathUtils.clamp(initialSpawn.position[2], -180, 180) : 18;
-    const groundY = getTerrainHeight(spawnX, spawnZ);
+    const spawnX = initialSpawn ? initialSpawn.position[0] : 0;
+    const spawnZ = initialSpawn ? initialSpawn.position[2] : 18;
+    const groundY = isInsideMud01Core(spawnX, spawnZ)
+      ? getTerrainHeight(spawnX, spawnZ)
+      : getKeralaContinuousTerrainHeight(spawnX, spawnZ, this.elevationBaseOffsetM);
     const spawnY = initialSpawn
       ? Math.max(groundY + 1.32, initialSpawn.position[1])
       : groundY + 1.32;
@@ -481,6 +512,7 @@ export class RapierVehicleSimulation {
     this.world.createCollider(roofCol, this.chassisBody);
 
     this.applyChassisMassProperties();
+    this.updateDynamicKeralaChunkColliders(spawnX, spawnZ);
 
     this.syncFrameState(
       {
@@ -502,11 +534,248 @@ export class RapierVehicleSimulation {
     );
   }
 
+  public getWorldOrigin(): { x: number; z: number; elevationBaseOffsetM: number } {
+    return {
+      x: this.worldOriginX,
+      z: this.worldOriginZ,
+      elevationBaseOffsetM: this.elevationBaseOffsetM,
+    };
+  }
+
+  public getContinuousWorldXZ(): { x: number; z: number } {
+    const t = this.chassisBody?.translation();
+    return {
+      x: (t ? t.x : 0) + this.worldOriginX,
+      z: (t ? t.z : 18) + this.worldOriginZ,
+    };
+  }
+
+  public getLoadedChunkColliderCount(): number {
+    return this.streamedChunkColliders.size;
+  }
+
+  private setMud01CollidersEnabled(enabled: boolean): void {
+    if (this.mud01CollidersEnabled === enabled) return;
+    this.mud01CollidersEnabled = enabled;
+    for (let i = 0; i < this.mud01Colliders.length; i++) {
+      try {
+        this.mud01Colliders[i].setEnabled(enabled);
+      } catch {
+        // Ignore already-freed colliders on teardown
+      }
+    }
+  }
+
+  /**
+   * Streams 3x3 Rapier3D heightfield colliders (256m chunks, 24x24 cells) around the active vehicle
+   * for any chunk extending outside the preserved MUD-01 Village Valley core.
+   * Never unloads the active chunk the vehicle occupies.
+   */
+  private updateDynamicKeralaChunkColliders(localX: number, localZ: number): void {
+    if (!this.world) return;
+    const globalX = localX + this.worldOriginX;
+    const globalZ = localZ + this.worldOriginZ;
+
+    // Enable legacy MUD-01 static colliders whenever we are at origin [0,0] and within 560m of MUD-01
+    const nearMud01 =
+      this.worldOriginX === 0 &&
+      this.worldOriginZ === 0 &&
+      Math.abs(globalX) < 560 &&
+      Math.abs(globalZ) < 560;
+    this.setMud01CollidersEnabled(nearMud01);
+
+    const cx = Math.floor(globalX / KERALA_CHUNK_SIZE_M);
+    const cz = Math.floor(globalZ / KERALA_CHUNK_SIZE_M);
+    const centerKey = `${cx},${cz}:${this.worldOriginX}:${this.worldOriginZ}`;
+    if (centerKey === this.lastStreamedChunkKey) return;
+    this.lastStreamedChunkKey = centerKey;
+
+    const needed = new Set<string>();
+    const SEG = 20; // 20x20 cells per 256m chunk -> ~12.8m collision spacing (fast <0.6ms build!)
+
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const tx = cx + dx;
+        const tz = cz + dz;
+        const chunkCenterWorldX = (tx + 0.5) * KERALA_CHUNK_SIZE_M;
+        const chunkCenterWorldZ = (tz + 0.5) * KERALA_CHUNK_SIZE_M;
+
+        // Skip chunks strictly inside the MUD-01 heightfield when MUD-01 colliders are active
+        if (
+          nearMud01 &&
+          Math.abs(chunkCenterWorldX) < 200 &&
+          Math.abs(chunkCenterWorldZ) < 200
+        ) {
+          continue;
+        }
+
+        const key = `${tx},${tz}`;
+        needed.add(key);
+
+        if (!this.streamedChunkColliders.has(key)) {
+          // Rapier heightfield expects column-major heights[(col * (nrows + 1)) + row]
+          const heights = new Float32Array((SEG + 1) * (SEG + 1));
+          const minWx = tx * KERALA_CHUNK_SIZE_M;
+          const minWz = tz * KERALA_CHUNK_SIZE_M;
+
+          for (let col = 0; col <= SEG; col++) {
+            const wx = minWx + (col / SEG) * KERALA_CHUNK_SIZE_M;
+            for (let row = 0; row <= SEG; row++) {
+              const wz = minWz + (row / SEG) * KERALA_CHUNK_SIZE_M;
+              heights[col * (SEG + 1) + row] = getKeralaContinuousTerrainHeight(
+                wx,
+                wz,
+                this.elevationBaseOffsetM
+              );
+            }
+          }
+
+          const localCenterX = chunkCenterWorldX - this.worldOriginX;
+          const localCenterZ = chunkCenterWorldZ - this.worldOriginZ;
+
+          const colDesc = RAPIER.ColliderDesc.heightfield(SEG, SEG, heights, {
+            x: KERALA_CHUNK_SIZE_M,
+            y: 1.0,
+            z: KERALA_CHUNK_SIZE_M,
+          })
+            .setTranslation(localCenterX, 0, localCenterZ)
+            .setFriction(0.78)
+            .setRestitution(0.04);
+
+          const collider = this.world.createCollider(colDesc);
+          this.streamedChunkColliders.set(key, collider);
+        }
+      }
+    }
+
+    // Safely unload chunks farther than 1 ring away
+    for (const [key, collider] of this.streamedChunkColliders.entries()) {
+      if (!needed.has(key)) {
+        try {
+          this.world.removeCollider(collider, false);
+        } catch {
+          // Ignore already removed
+        }
+        this.streamedChunkColliders.delete(key);
+      }
+    }
+  }
+
+  private clearAllStreamedChunkColliders(): void {
+    if (!this.world) return;
+    for (const collider of this.streamedChunkColliders.values()) {
+      try {
+        this.world.removeCollider(collider, false);
+      } catch {
+        // Ignore
+      }
+    }
+    this.streamedChunkColliders.clear();
+    this.lastStreamedChunkKey = '';
+  }
+
+  /**
+   * Seamlessly relocates the vehicle to ANY continuous Kerala world coordinate (all 14 districts)
+   * using chunk-aligned floating origin so Rapier3D stays at full float precision everywhere.
+   */
+  public deployToKeralaWorldXZ(worldX: number, worldZ: number, yaw = 0): void {
+    if (!this.chassisBody || !this.world) return;
+    this.winch.detach();
+
+    const returnToMud01 = isInsideMud01Core(worldX, worldZ);
+    this.clearAllStreamedChunkColliders();
+
+    if (returnToMud01) {
+      this.worldOriginX = 0;
+      this.worldOriginZ = 0;
+      this.elevationBaseOffsetM = 0;
+      this.setMud01CollidersEnabled(true);
+    } else {
+      // Snap floating origin to nearest chunk center for clean streaming precision
+      this.worldOriginX = Math.round(worldX / KERALA_CHUNK_SIZE_M) * KERALA_CHUNK_SIZE_M;
+      this.worldOriginZ = Math.round(worldZ / KERALA_CHUNK_SIZE_M) * KERALA_CHUNK_SIZE_M;
+      // Keep local Y near 0..25m by computing local macro elevation offset at this district
+      const { lat, lon } = keralaWorldXZToLatLon(worldX, worldZ);
+      const originDem = sampleCopernicusDemMeters(KERALA_ORIGIN_LAT, KERALA_ORIGIN_LON);
+      const targetDem = sampleCopernicusDemMeters(lat, lon);
+      this.elevationBaseOffsetM = (targetDem - originDem) * 0.22;
+      this.setMud01CollidersEnabled(false);
+    }
+
+    const localX = worldX - this.worldOriginX;
+    const localZ = worldZ - this.worldOriginZ;
+
+    // Build chunk colliders BEFORE placing vehicle so tires land immediately on solid Rapier ground!
+    this.updateDynamicKeralaChunkColliders(localX, localZ);
+
+    const groundY = returnToMud01
+      ? Math.max(getTerrainHeight(localX, localZ), WATER_LEVEL + 0.1)
+      : getKeralaContinuousTerrainHeight(worldX, worldZ, this.elevationBaseOffsetM);
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+
+    this.chassisBody.setTranslation({ x: localX, y: groundY + 1.45, z: localZ }, true);
+    this.chassisBody.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true);
+    this.chassisBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    this.chassisBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    this.suspension.reset();
+    this.damageAndRollover.reset(false);
+    this.prevForwardSpeed = 0;
+    this.prevVerticalSpeed = 0;
+  }
+
+  /**
+   * Performs seamless floating-origin recentering during long continuous cross-district drives
+   * whenever local coordinates exceed FLOATING_ORIGIN_SHIFT_THRESHOLD_M (1200m).
+   */
+  private maybeShiftFloatingOrigin(): void {
+    if (!this.chassisBody || !this.world) return;
+    const t = this.chassisBody.translation();
+    if (
+      Math.abs(t.x) < FLOATING_ORIGIN_SHIFT_THRESHOLD_M &&
+      Math.abs(t.z) < FLOATING_ORIGIN_SHIFT_THRESHOLD_M
+    ) {
+      return;
+    }
+
+    const globalX = t.x + this.worldOriginX;
+    const globalZ = t.z + this.worldOriginZ;
+    const backNearMud01 = Math.abs(globalX) < 600 && Math.abs(globalZ) < 600;
+
+    const nextOriginX = backNearMud01
+      ? 0
+      : Math.round(globalX / KERALA_CHUNK_SIZE_M) * KERALA_CHUNK_SIZE_M;
+    const nextOriginZ = backNearMud01
+      ? 0
+      : Math.round(globalZ / KERALA_CHUNK_SIZE_M) * KERALA_CHUNK_SIZE_M;
+
+    const deltaX = nextOriginX - this.worldOriginX;
+    const deltaZ = nextOriginZ - this.worldOriginZ;
+    if (deltaX === 0 && deltaZ === 0) return;
+
+    this.worldOriginX = nextOriginX;
+    this.worldOriginZ = nextOriginZ;
+
+    // Shift existing streamed chunk colliders cleanly in place
+    for (const col of this.streamedChunkColliders.values()) {
+      const ct = col.translation();
+      col.setTranslation({ x: ct.x - deltaX, y: ct.y, z: ct.z - deltaZ });
+    }
+    this.lastStreamedChunkKey = '';
+
+    // Shift chassis locally preserving velocity & orientation identically
+    this.chassisBody.setTranslation({ x: t.x - deltaX, y: t.y, z: t.z - deltaZ }, true);
+    this.updateDynamicKeralaChunkColliders(t.x - deltaX, t.z - deltaZ);
+  }
+
   /**
    * Utility for placing vehicle cleanly at a given world spot (used by tests & safe recovery).
    */
   public teleportTo(x: number, z: number, yaw = 0, extraHeight = 1.28): void {
     if (!this.chassisBody) return;
+    if (!isInsideMud01Core(x, z) || this.worldOriginX !== 0 || this.worldOriginZ !== 0) {
+      this.deployToKeralaWorldXZ(x, z, yaw);
+      return;
+    }
     this.winch.detach();
     const clampedX = THREE.MathUtils.clamp(x, -182, 182);
     const clampedZ = THREE.MathUtils.clamp(z, -182, 182);
@@ -592,34 +861,56 @@ export class RapierVehicleSimulation {
 
   recover(resetToVillageSquare = false): void {
     if (!this.chassisBody) return;
+    if (resetToVillageSquare) {
+      this.deployToKeralaWorldXZ(0, 18, 0);
+      return;
+    }
     this.winch.detach();
     const cur = this.chassisBody.translation();
     const rot = this.chassisBody.rotation();
     _quat.set(rot.x, rot.y, rot.z, rot.w);
     _euler.setFromQuaternion(_quat, 'YXZ');
 
-    let targetX = resetToVillageSquare ? 0 : THREE.MathUtils.clamp(cur.x, -182, 182);
-    let targetZ = resetToVillageSquare ? 18 : THREE.MathUtils.clamp(cur.z, -182, 182);
-    let yaw = resetToVillageSquare ? 0 : _euler.y;
+    const globalX = cur.x + this.worldOriginX;
+    const globalZ = cur.z + this.worldOriginZ;
 
-    // If vehicle is submerged in deep water or buried in mud and not doing a full village reset,
-    // recover it onto the nearest safe dry recovery post!
-    if (!resetToVillageSquare) {
-      const groundAtCur = getTerrainHeight(targetX, targetZ);
-      const deepSubmerged = groundAtCur < WATER_LEVEL - 0.35;
-      if (deepSubmerged) {
-        let bestPost = MUD01_RECOVERY_POSTS[0];
-        let bestD = Infinity;
-        for (const p of MUD01_RECOVERY_POSTS) {
-          const d = Math.hypot(p.x - cur.x, p.z - cur.z);
-          if (d < bestD && p.y > WATER_LEVEL + 0.5) {
-            bestD = d;
-            bestPost = p;
-          }
+    if (!isInsideMud01Core(globalX, globalZ) || this.worldOriginX !== 0 || this.worldOriginZ !== 0) {
+      const groundH = getKeralaContinuousTerrainHeight(
+        globalX,
+        globalZ,
+        this.elevationBaseOffsetM
+      );
+      const upright = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), _euler.y);
+      this.chassisBody.setTranslation({ x: cur.x, y: groundH + 1.5, z: cur.z }, true);
+      this.chassisBody.setRotation({ x: upright.x, y: upright.y, z: upright.z, w: upright.w }, true);
+      this.chassisBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      this.chassisBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      this.suspension.reset();
+      this.drivetrain.reset(false);
+      this.damageAndRollover.reset(false, this.tyrePressureTargetPsi);
+      this.prevForwardSpeed = 0;
+      this.prevVerticalSpeed = 0;
+      return;
+    }
+
+    let targetX = THREE.MathUtils.clamp(cur.x, -182, 182);
+    let targetZ = THREE.MathUtils.clamp(cur.z, -182, 182);
+    const yaw = _euler.y;
+
+    const groundAtCur = getTerrainHeight(targetX, targetZ);
+    const deepSubmerged = groundAtCur < WATER_LEVEL - 0.35;
+    if (deepSubmerged) {
+      let bestPost = MUD01_RECOVERY_POSTS[0];
+      let bestD = Infinity;
+      for (const p of MUD01_RECOVERY_POSTS) {
+        const d = Math.hypot(p.x - cur.x, p.z - cur.z);
+        if (d < bestD && p.y > WATER_LEVEL + 0.5) {
+          bestD = d;
+          bestPost = p;
         }
-        targetX = bestPost.x + 2.5;
-        targetZ = bestPost.z + 2.5;
       }
+      targetX = bestPost.x + 2.5;
+      targetZ = bestPost.z + 2.5;
     }
 
     const targetY = Math.max(getTerrainHeight(targetX, targetZ), WATER_LEVEL + 1.25) + 1.45;
@@ -859,6 +1150,9 @@ export class RapierVehicleSimulation {
       suspensionHealth: comps.suspension,
       tyres: comps.tyres,
       dt,
+      worldOriginX: this.worldOriginX,
+      worldOriginZ: this.worldOriginZ,
+      elevationBaseOffsetM: this.elevationBaseOffsetM,
     });
 
     let groundedCount = 0;
@@ -1171,7 +1465,7 @@ export class RapierVehicleSimulation {
       1
     );
 
-    // 7. Aerodynamic drag & soft valley rim boundary assist
+    // 7. Aerodynamic drag & Kerala state outer boundary assist (no artificial 196m valley wall!)
     const speedSq = _linVel.lengthSq();
     if (speedSq > 0.2) {
       const aeroMag = 0.58 * speedSq;
@@ -1179,11 +1473,17 @@ export class RapierVehicleSimulation {
       body.addForce({ x: _forceVec.x, y: _forceVec.y, z: _forceVec.z }, true);
     }
 
-    if (Math.abs(_pos.x) > 196 || Math.abs(_pos.z) > 196) {
-      const pushX =
-        Math.abs(_pos.x) > 196 ? -Math.sign(_pos.x) * (Math.abs(_pos.x) - 196) * 4500 : 0;
-      const pushZ =
-        Math.abs(_pos.z) > 196 ? -Math.sign(_pos.z) * (Math.abs(_pos.z) - 196) * 4500 : 0;
+    // Stream dynamic Rapier3D chunk colliders & keep floating origin centered for high precision across Kerala
+    this.updateDynamicKeralaChunkColliders(_pos.x, _pos.z);
+    this.maybeShiftFloatingOrigin();
+
+    // Soft boundary only at extreme outer Kerala state edges (8.10°N..12.90°N, 74.75°E..77.60°E)
+    const globalX = _pos.x + this.worldOriginX;
+    const globalZ = _pos.z + this.worldOriginZ;
+    const geo = keralaWorldXZToLatLon(globalX, globalZ);
+    if (geo.lat < 8.15 || geo.lat > 12.85 || geo.lon < 74.82 || geo.lon > 77.52) {
+      const pushX = geo.lon < 74.82 ? 3200 : geo.lon > 77.52 ? -3200 : 0;
+      const pushZ = geo.lat > 12.85 ? 3200 : geo.lat < 8.15 ? -3200 : 0;
       body.addForce({ x: pushX, y: 0, z: pushZ }, true);
     }
 

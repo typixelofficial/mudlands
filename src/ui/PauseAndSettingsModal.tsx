@@ -686,7 +686,7 @@ export function PauseAndSettingsModal({
               className="w-full py-2.5 px-4 rounded bg-[#181c24] hover:bg-[#1e242e] border border-white/10 text-zinc-100 font-display text-xs font-bold tracking-wider flex items-center justify-center gap-2 transition-colors"
             >
               <Palette className="w-4 h-4 text-orange-400" />
-              <span>EXIT TO GARAGE &amp; SHOP (BUY VEHICLES &amp; ITEMS)</span>
+              <span>RETURN TO 3D GARAGE</span>
             </button>
 
             <button
@@ -738,7 +738,7 @@ export function PauseAndSettingsModal({
                 className="w-full py-2.5 px-4 rounded bg-transparent hover:bg-white/5 border border-white/10 text-zinc-400 hover:text-white font-display text-xs font-semibold tracking-wider flex items-center justify-center gap-2 transition-colors mt-2"
               >
                 <Globe className="w-3.5 h-3.5" />
-                <span>OFFICIAL MUDLANDS WEBSITE</span>
+                <span>MAIN GAME MENU</span>
               </button>
             )}
           </div>

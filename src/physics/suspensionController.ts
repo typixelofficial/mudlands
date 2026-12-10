@@ -2,6 +2,11 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import type { SurfaceType, TyreConditionState } from '../types/game';
 import { sampleTerrainSurface, type TerrainSample } from '../world/terrain';
+import {
+  classifyKeralaSurfaceAt,
+  getKeralaContinuousTerrainHeight,
+} from '../world/kerala/keralaGeoIndex';
+import { isInsideMud01Core } from '../world/kerala/projection';
 import type { VehicleConfig } from './vehicleConfig';
 
 export interface SuspensionWheelState {
@@ -100,6 +105,9 @@ export class SuspensionController {
     suspensionHealth: [number, number, number, number];
     tyres: [TyreConditionState, TyreConditionState, TyreConditionState, TyreConditionState];
     dt: number;
+    worldOriginX?: number;
+    worldOriginZ?: number;
+    elevationBaseOffsetM?: number;
   }): void {
     const {
       world,
@@ -112,6 +120,9 @@ export class SuspensionController {
       suspensionHealth,
       tyres,
       dt,
+      worldOriginX = 0,
+      worldOriginZ = 0,
+      elevationBaseOffsetM = 0,
     } = params;
 
     // Pass 1: 4 independent raycasts against Rapier world
@@ -154,7 +165,26 @@ export class SuspensionController {
         const contactDist = hit.timeOfImpact;
         ws.worldContact.copy(_anchorWorld).addScaledVector(chassisDown, contactDist);
 
-        let sample = sampleTerrainSurface(ws.worldContact.x, ws.worldContact.z, rainWetness);
+        const globalX = ws.worldContact.x + worldOriginX;
+        const globalZ = ws.worldContact.z + worldOriginZ;
+        let sample: TerrainSample;
+
+        if (isInsideMud01Core(globalX, globalZ) && worldOriginX === 0 && worldOriginZ === 0) {
+          sample = sampleTerrainSurface(ws.worldContact.x, ws.worldContact.z, rainWetness);
+        } else {
+          const kSurf = classifyKeralaSurfaceAt(globalX, globalZ, rainWetness);
+          const kH = getKeralaContinuousTerrainHeight(globalX, globalZ, elevationBaseOffsetM);
+          const isWater = kSurf === 'shallow_water' || kSurf === 'deep_water';
+          sample = {
+            height: kH,
+            surface: kSurf,
+            mudDepthMax: kSurf === 'deep_mud' ? 0.34 : kSurf === 'mud' ? 0.2 : kSurf === 'wet_soil' ? 0.08 : 0,
+            roughness: kSurf === 'asphalt' ? 0.72 : kSurf === 'wet_asphalt' ? 0.28 : 0.85,
+            isWater,
+            waterDepthM: isWater ? 0.28 : 0,
+          };
+        }
+
         // Elevated bridge deck override
         if (ws.worldContact.y > sample.height + 0.42) {
           const wetDeck = rainWetness > 0.35;
