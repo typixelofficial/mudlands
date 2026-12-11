@@ -130,6 +130,9 @@ const INITIAL_DIAGNOSTICS: NetworkDiagnosticsSnapshot = {
   reconciliationsCount: 0,
   lowBandwidthMode: false,
   lastError: null,
+  lastApiStatus: null,
+  lastApiEndpoint: null,
+  lastApiError: null,
 };
 
 let spawnSeq = 1;

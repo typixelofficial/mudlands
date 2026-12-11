@@ -108,7 +108,8 @@ class MudlandsMultiplayerClient {
     options: RequestInit = {},
     authenticated = true
   ): Promise<T> {
-    const token = useMultiplayerStore.getState().authToken;
+    const mpStore = useMultiplayerStore.getState();
+    const token = mpStore.authToken;
     const headers: Record<string, string> = {
       Accept: 'application/json',
       'Content-Type': 'application/json',
@@ -118,13 +119,14 @@ class MudlandsMultiplayerClient {
       headers.Authorization = `Bearer ${token}`;
     }
 
-    const url = `${resolveApiBase()}${path}`;
+    const apiBase = resolveApiBase();
+    const url = `${apiBase}${path}`;
     let lastErr: Error | null = null;
 
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const res = await fetch(url, {
-          credentials: 'same-origin',
+          credentials: apiBase ? 'omit' : 'same-origin',
           ...options,
           headers,
         });
@@ -135,9 +137,14 @@ class MudlandsMultiplayerClient {
           continue;
         }
 
+        const contentType = (res.headers.get('content-type') || '').toLowerCase();
         const rawText = await res.text();
+        const looksLikeHtml =
+          contentType.includes('text/html') ||
+          /^\s*<!doctype\s+html|^\s*<html/i.test(rawText);
+
         let data: (T & { error?: string }) | null = null;
-        if (rawText) {
+        if (rawText && !looksLikeHtml) {
           try {
             data = JSON.parse(rawText) as T & { error?: string };
           } catch {
@@ -145,28 +152,70 @@ class MudlandsMultiplayerClient {
           }
         }
 
-        if (!res.ok) {
-          if (res.status === 401 && authenticated) {
-            throw new Error(data?.error || 'Your online session expired. Please sign in again.');
-          }
-          if (res.status === 429) {
-            throw new Error(data?.error || 'Too many requests. Please wait a moment and try again.');
-          }
-          if (res.status >= 500) {
-            throw new Error(
-              data?.error || 'Online server is restarting or temporarily busy. Please try again.'
-            );
-          }
-          throw new Error(data?.error || `Could not complete action (HTTP ${res.status}).`);
+        if (looksLikeHtml || (res.ok && rawText.trim().length > 0 && data === null)) {
+          const msg = apiBase
+            ? `Multiplayer API at ${apiBase} returned an invalid non-JSON response (HTTP ${res.status}). Check that the MUDLANDS Node server is running.`
+            : 'Online multiplayer backend is not available on this static host. Configure VITE_MULTIPLAYER_API_URL and VITE_MULTIPLAYER_WS_URL to point to a running MUDLANDS Node server.';
+          useMultiplayerStore.getState().updateDiagnostics({
+            lastApiStatus: res.status,
+            lastApiEndpoint: path,
+            lastApiError: msg,
+            lastError: msg,
+          });
+          throw new Error(msg);
         }
 
+        if (!res.ok) {
+          let errMsg = data?.error || `Could not complete action (HTTP ${res.status}).`;
+          if (res.status === 401 && authenticated) {
+            errMsg = data?.error || 'Your online session expired. Please sign in again.';
+            // Clear stale session cleanly so UI returns to sign-in instead of failing silently
+            this.logout();
+            useMultiplayerStore.getState().setAuthError(errMsg);
+          } else if (res.status === 404 && !data?.error) {
+            errMsg =
+              'Online multiplayer endpoint not found (HTTP 404). Make sure the MUDLANDS backend server is running.';
+          } else if (res.status === 429) {
+            errMsg = data?.error || 'Too many requests. Please wait a moment and try again.';
+          } else if (res.status >= 500) {
+            errMsg =
+              data?.error || 'Online server is restarting or temporarily busy. Please try again.';
+          }
+          useMultiplayerStore.getState().updateDiagnostics({
+            lastApiStatus: res.status,
+            lastApiEndpoint: path,
+            lastApiError: errMsg,
+          });
+          throw new Error(errMsg);
+        }
+
+        useMultiplayerStore.getState().updateDiagnostics({
+          lastApiStatus: res.status,
+          lastApiEndpoint: path,
+          lastApiError: null,
+        });
         return (data ?? ({} as T)) as T;
       } catch (err) {
-        lastErr = err instanceof Error ? err : new Error('Network error communicating with online server.');
         const isNetworkFail = err instanceof TypeError;
         if (isNetworkFail && attempt === 0) {
           await new Promise((r) => window.setTimeout(r, 500));
           continue;
+        }
+        const message = isNetworkFail
+          ? apiBase
+            ? `Cannot reach multiplayer server at ${apiBase}. Check server status and CORS settings.`
+            : 'Cannot reach multiplayer server. Verify your internet connection and backend server.'
+          : err instanceof Error
+            ? err.message
+            : 'Network error communicating with online server.';
+        lastErr = new Error(message);
+        if (isNetworkFail) {
+          useMultiplayerStore.getState().updateDiagnostics({
+            lastApiStatus: 0,
+            lastApiEndpoint: path,
+            lastApiError: message,
+            lastError: message,
+          });
         }
         throw lastErr;
       }
@@ -179,6 +228,7 @@ class MudlandsMultiplayerClient {
 
   public async registerAccount(params: {
     username: string;
+    email?: string;
     displayName: string;
     password: string;
     avatarBadge: AvatarBadgeId;
@@ -192,6 +242,17 @@ class MudlandsMultiplayerClient {
       .replace(/_+/g, '_')
       .replace(/^_+|_+$/g, '')
       .slice(0, 24);
+    if (normalizedUsername.length < 3) {
+      throw new Error('Username must be at least 3 characters (letters, numbers, or underscores).');
+    }
+    if (params.password.length < 6) {
+      throw new Error('Password must be at least 6 characters.');
+    }
+    const cleanEmail = params.email?.trim().toLowerCase() || '';
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      throw new Error('Please enter a valid email address or leave email blank.');
+    }
+
     const res = await this.apiFetch<{
       token: string;
       account: MultiplayerAccountPublic;
@@ -200,9 +261,11 @@ class MudlandsMultiplayerClient {
       {
         method: 'POST',
         body: JSON.stringify({
-          ...params,
           username: normalizedUsername,
+          email: cleanEmail || undefined,
           displayName: params.displayName.trim() || normalizedUsername,
+          password: params.password,
+          avatarBadge: params.avatarBadge,
           vehicleId: gs.activeVehicleId,
           ownedVehicles: gs.career.unlockedVehicles,
           customization: buildLocalCompactCustomization(),
@@ -210,8 +273,12 @@ class MudlandsMultiplayerClient {
       },
       false
     );
+    if (!res?.token || !res?.account?.playerId) {
+      throw new Error('Server returned an incomplete registration response. Please try again.');
+    }
     useMultiplayerStore.getState().setAuthSession(res.token, res.account);
     this.manualDisconnect = false;
+    this.reconnectAttempts = 0;
     this.connectSocket();
     void this.refreshRooms();
     return res.account;
@@ -230,6 +297,12 @@ class MudlandsMultiplayerClient {
       .replace(/_+/g, '_')
       .replace(/^_+|_+$/g, '')
       .slice(0, 24);
+    if (normalizedUsername.length < 3) {
+      throw new Error('Please enter your username (at least 3 characters).');
+    }
+    if (!params.password) {
+      throw new Error('Please enter your password.');
+    }
     const res = await this.apiFetch<{
       token: string;
       account: MultiplayerAccountPublic;
@@ -238,15 +311,19 @@ class MudlandsMultiplayerClient {
       {
         method: 'POST',
         body: JSON.stringify({
-          ...params,
           username: normalizedUsername,
+          password: params.password,
           ownedVehicles: gs.career.unlockedVehicles,
         }),
       },
       false
     );
+    if (!res?.token || !res?.account?.playerId) {
+      throw new Error('Server returned an incomplete sign-in response. Please try again.');
+    }
     useMultiplayerStore.getState().setAuthSession(res.token, res.account);
     this.manualDisconnect = false;
+    this.reconnectAttempts = 0;
     this.connectSocket();
     void this.refreshMe();
     void this.refreshRooms();
@@ -561,6 +638,26 @@ class MudlandsMultiplayerClient {
 
   // -------- WEBSOCKET LIFECYCLE & RECONNECTION --------
 
+  public retryConnection(): void {
+    const token = useMultiplayerStore.getState().authToken;
+    if (!token) return;
+    this.manualDisconnect = false;
+    this.reconnectAttempts = 0;
+    this.clearTimers();
+    if (this.ws) {
+      const old = this.ws;
+      this.ws = null;
+      this.wsAuthenticated = false;
+      try {
+        old.close(1000, 'Manual retry');
+      } catch {
+        // ignore
+      }
+    }
+    this.connectSocket();
+    void this.refreshRooms().catch(() => {});
+  }
+
   public connectSocket(): void {
     const mp = useMultiplayerStore.getState();
     const token = mp.authToken;
@@ -599,12 +696,13 @@ class MudlandsMultiplayerClient {
 
       ws.onerror = () => {
         useMultiplayerStore.getState().updateDiagnostics({
-          lastError: 'WebSocket connection interrupted.',
+          lastError: `WebSocket connection failed (${wsUrl}). Ensure the multiplayer server is running.`,
         });
       };
 
       ws.onclose = (ev) => {
-        if (this.ws === ws) this.ws = null;
+        if (this.ws !== ws) return;
+        this.ws = null;
         this.wsAuthenticated = false;
         this.clearTimers();
 
@@ -614,7 +712,9 @@ class MudlandsMultiplayerClient {
             status: 'disconnected',
             lastError: ev.reason || null,
           });
-          if (ev.code === 4009) {
+          if (ev.code === 4002) {
+            useMultiplayerStore.getState().setAuthError(ev.reason || 'Session expired. Please sign in again.');
+          } else if (ev.code === 4009) {
             useMultiplayerStore
               .getState()
               .pushSystemNotice('Disconnected: Account signed in on another session/device.');
@@ -628,6 +728,10 @@ class MudlandsMultiplayerClient {
         useMultiplayerStore.getState().updateDiagnostics({
           status: 'reconnecting',
           reconnectAttempts: this.reconnectAttempts,
+          lastError:
+            ev.reason ||
+            useMultiplayerStore.getState().diagnostics.lastError ||
+            `Connection dropped (code ${ev.code}). Reconnecting...`,
         });
         this.reconnectTimer = window.setTimeout(() => {
           this.connectSocket();

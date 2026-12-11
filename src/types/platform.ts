@@ -37,7 +37,7 @@ export interface VehicleCustomization extends Partial<VehiclePartBuild> {
 }
 
 export interface MobileControlSettings {
-  steeringMode: 'wheel' | 'arrows';
+  steeringMode: 'joystick' | 'wheel' | 'arrows';
   steeringSensitivity: number; // 0.5 .. 2.0
   steeringRangeDeg: number; // 270 .. 540
   buttonSize: 'compact' | 'normal' | 'large';
@@ -242,7 +242,7 @@ export const DEFAULT_VEHICLE_CUSTOMIZATION: VehicleCustomization = {
 };
 
 export const DEFAULT_MOBILE_SETTINGS: MobileControlSettings = {
-  steeringMode: 'arrows',
+  steeringMode: 'joystick',
   steeringSensitivity: 1.0,
   steeringRangeDeg: 450,
   buttonSize: 'normal',

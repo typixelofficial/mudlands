@@ -71,6 +71,7 @@ const VALID_ROLES = new Set<CoopMissionRole>([
 ]);
 const VALID_INDICATORS = new Set<IndicatorMode>(['off', 'left', 'right', 'hazard']);
 const USERNAME_RE = /^[a-z0-9_]{3,24}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 const DEFAULT_CUSTOMIZATION: CompactVehicleCustomization = {
@@ -86,6 +87,7 @@ const DEFAULT_CUSTOMIZATION: CompactVehicleCustomization = {
 interface StoredPlayerAccount {
   playerId: string;
   username: string;
+  email?: string | null;
   displayName: string;
   avatarBadge: AvatarBadgeId;
   saltHex: string;
@@ -272,6 +274,8 @@ export class MudlandsMultiplayerEngine {
   private totalTxBytes = 0;
   private totalRxBytes = 0;
   private totalAntiCheatFlags = 0;
+  private storageHealthy = true;
+  private lastStorageError: string | null = null;
   private tickInterval: ReturnType<typeof setInterval> | null = null;
   private gcInterval: ReturnType<typeof setInterval> | null = null;
 
@@ -353,8 +357,13 @@ export class MudlandsMultiplayerEngine {
       const tmp = `${this.storePath}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(this.store, null, 2), 'utf8');
       fs.renameSync(tmp, this.storePath);
-    } catch {
-      // Keep in-memory state alive on read-only environments
+      this.storageHealthy = true;
+      this.lastStorageError = null;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to write multiplayer store to disk.';
+      this.storageHealthy = false;
+      this.lastStorageError = msg;
+      this.logEvent('error', 'storage', `Multiplayer store persist failed: ${msg}`);
     }
   }
 
@@ -775,6 +784,8 @@ export class MudlandsMultiplayerEngine {
     app.get('/api/mp/status', (_req, res) => {
       res.json({
         online: true,
+        storageHealthy: this.storageHealthy,
+        storageError: this.lastStorageError,
         tickRateHz: this.tickRateHz,
         activePlayers: this.sessions.size,
         activeRooms: this.rooms.size,
@@ -795,6 +806,7 @@ export class MudlandsMultiplayerEngine {
         }
         const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
           username?: string;
+          email?: string;
           displayName?: string;
           password?: string;
           avatarBadge?: AvatarBadgeId;
@@ -803,6 +815,8 @@ export class MudlandsMultiplayerEngine {
           customization?: CompactVehicleCustomization;
         };
         const username = normalizeUsername(body.username);
+        const rawEmail = sanitizeCleanText(body.email, 120).toLowerCase();
+        const email = rawEmail.length > 0 ? rawEmail : null;
         const displayName = sanitizeCleanText(body.displayName, 28) || username;
         const password = typeof body.password === 'string' ? body.password : '';
 
@@ -810,6 +824,10 @@ export class MudlandsMultiplayerEngine {
           res.status(400).json({
             error: 'Username must be 3–24 characters using letters, numbers, or underscores.',
           });
+          return;
+        }
+        if (email && !EMAIL_RE.test(email)) {
+          res.status(400).json({ error: 'Please enter a valid email address or leave email blank.' });
           return;
         }
         if (displayName.length < 2 || displayName.length > 28) {
@@ -824,6 +842,15 @@ export class MudlandsMultiplayerEngine {
         if (existingPid && this.store.accounts[existingPid]) {
           res.status(409).json({ error: 'This username is already registered. Please sign in instead.' });
           return;
+        }
+        if (email) {
+          const dupEmail = Object.values(this.store.accounts).find(
+            (acc) => acc.email && acc.email.toLowerCase() === email
+          );
+          if (dupEmail) {
+            res.status(409).json({ error: 'This email address is already registered. Please sign in instead.' });
+            return;
+          }
         }
 
         const ownedVehicles = sanitizeOwnedVehicles(body.ownedVehicles);
@@ -843,6 +870,7 @@ export class MudlandsMultiplayerEngine {
         const account: StoredPlayerAccount = {
           playerId,
           username,
+          email,
           displayName,
           avatarBadge,
           saltHex,
@@ -1469,6 +1497,10 @@ export class MudlandsMultiplayerEngine {
           if (existing) {
             restoredRoomId = existing.roomId;
             restoredConvoyId = existing.convoyId;
+            if (existing.roomId) {
+              const prevRoom = this.rooms.get(existing.roomId);
+              prevRoom?.playerIds.delete(playerId);
+            }
             this.sendWs(existing.ws, {
               type: 'session_replaced',
               message: 'Signed in from another session or device.',
@@ -1580,6 +1612,14 @@ export class MudlandsMultiplayerEngine {
         if (!sess || sess.ws !== ws) return;
 
         this.handleAuthenticatedMessage(sess, type, msg);
+      });
+
+      ws.on('pong', () => {
+        if (!authedPlayerId) return;
+        const sess = this.sessions.get(authedPlayerId);
+        if (sess && sess.ws === ws) {
+          sess.lastPongAt = Date.now();
+        }
       });
 
       ws.on('close', () => {
@@ -1806,7 +1846,22 @@ export class MudlandsMultiplayerEngine {
     }
 
     if (sess.roomId === roomId && room.playerIds.has(playerId)) {
-      this.sendWs(sess.ws, { type: 'room_joined', room: this.buildRoomSummary(room) });
+      const existingVehicles: NetworkVehicleState[] = [];
+      for (const pid of room.playerIds) {
+        if (pid === playerId) continue;
+        const other = this.sessions.get(pid);
+        if (other) existingVehicles.push(other.vehicleState);
+      }
+      const existingConvoys = Array.from(room.convoyIds)
+        .map((cid) => this.convoys.get(cid))
+        .filter((c): c is LiveConvoy => Boolean(c))
+        .map((c) => this.buildConvoyState(c));
+      this.sendWs(sess.ws, {
+        type: 'room_joined',
+        room: this.buildRoomSummary(room),
+        players: existingVehicles,
+        convoys: existingConvoys,
+      });
       return;
     }
 
@@ -2830,7 +2885,7 @@ export class MudlandsMultiplayerEngine {
     this.gcInterval = setInterval(() => {
       const now = Date.now();
 
-      // Drop unresponsive zombie connections (> 35s silence)
+      // Send protocol-level WS ping & drop unresponsive zombie connections (> 35s silence)
       for (const [pid, sess] of Array.from(this.sessions.entries())) {
         if (now - sess.lastPongAt > 35_000) {
           this.logEvent('warn', 'timeout', `Timed out stale session for ${pid}`, pid, sess.roomId ?? undefined);
@@ -2840,6 +2895,12 @@ export class MudlandsMultiplayerEngine {
             // ignore
           }
           this.handleDisconnect(pid, sess.ws, false);
+        } else if (sess.ws.readyState === 1) {
+          try {
+            sess.ws.ping();
+          } catch {
+            // ignore
+          }
         }
       }
 

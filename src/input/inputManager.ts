@@ -12,6 +12,17 @@ export interface DriverInputState {
   directGear: number | null; // Edge-triggered direct gear selection (-1=R, 0=N, 1..5)
 }
 
+export interface InputDiagnosticsSnapshot {
+  joystickX: number;
+  joystickY: number;
+  throttle: number;
+  brake: number;
+  reverse: number;
+  steeringOutput: number;
+  handbrake: boolean;
+  activeDevice: InputDeviceProfile;
+}
+
 /**
  * Unified zero-React-overhead input manager for Keyboard, Gamepad, Mobile Touch,
  * rotatable on-screen steering wheel (with spring return-to-center), variable pedals,
@@ -24,8 +35,22 @@ class InputManager {
   private touchBrake = 0;
   private touchClutch = 0;
   private touchSteer = 0;
+  private touchSteerTarget = 0;
   private touchSteerHeld = false;
   private touchHandbrake = false;
+  private joystickX = 0;
+  private joystickY = 0;
+  private lastSampled: DriverInputState = {
+    throttle: 0,
+    reverse: 0,
+    brake: 0,
+    clutch: 0,
+    steer: 0,
+    handbrake: false,
+    shiftUp: false,
+    shiftDown: false,
+    directGear: null,
+  };
 
   // Remote Smartphone Companion Joystick state (WebSocket /ws/controller)
   private remoteThrottle = 0;
@@ -55,6 +80,7 @@ class InputManager {
   private boundKeyDown: (e: KeyboardEvent) => void;
   private boundKeyUp: (e: KeyboardEvent) => void;
   private boundBlur: () => void;
+  private boundVisibilityChange: () => void;
   private attached = false;
 
   constructor() {
@@ -108,17 +134,32 @@ class InputManager {
 
     this.boundBlur = () => {
       this.keys.clear();
-      this.touchThrottle = 0;
-      this.touchReverse = 0;
-      this.touchBrake = 0;
-      this.touchClutch = 0;
-      this.touchSteer = 0;
-      this.touchSteerHeld = false;
-      this.touchHandbrake = false;
+      this.resetAllTouchInputs();
       this.queuedShiftUp = false;
       this.queuedShiftDown = false;
       this.queuedDirectGear = null;
     };
+
+    this.boundVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        this.boundBlur();
+      }
+    };
+  }
+
+  public resetAllTouchInputs(): void {
+    this.touchThrottle = 0;
+    this.touchReverse = 0;
+    this.touchBrake = 0;
+    this.touchClutch = 0;
+    this.touchSteer = 0;
+    this.touchSteerTarget = 0;
+    this.touchSteerHeld = false;
+    this.touchHandbrake = false;
+    this.joystickX = 0;
+    this.joystickY = 0;
+    this.pendingLookDx = 0;
+    this.pendingLookDy = 0;
   }
 
   private notifyDevice(next: InputDeviceProfile): void {
@@ -141,6 +182,8 @@ class InputManager {
     window.addEventListener('keydown', this.boundKeyDown, { passive: false });
     window.addEventListener('keyup', this.boundKeyUp);
     window.addEventListener('blur', this.boundBlur);
+    window.addEventListener('pagehide', this.boundBlur);
+    document.addEventListener('visibilitychange', this.boundVisibilityChange);
     this.attached = true;
   }
 
@@ -149,6 +192,8 @@ class InputManager {
     window.removeEventListener('keydown', this.boundKeyDown);
     window.removeEventListener('keyup', this.boundKeyUp);
     window.removeEventListener('blur', this.boundBlur);
+    window.removeEventListener('pagehide', this.boundBlur);
+    document.removeEventListener('visibilitychange', this.boundVisibilityChange);
     this.attached = false;
   }
 
@@ -174,20 +219,66 @@ class InputManager {
 
   setTouchSteer(v: number, held = true): void {
     if (Math.abs(v) > 0.01) this.notifyDevice('touch');
-    this.touchSteer = Math.max(-1, Math.min(1, v));
+    const clamped = Math.max(-1, Math.min(1, v));
+    this.touchSteerTarget = clamped;
     this.touchSteerHeld = held;
+    if (!held) {
+      this.touchSteerTarget = 0;
+    }
+  }
+
+  /**
+   * Updates analog on-screen mobile joystick vector (x: -1..+1 left/right, y: -1..+1 up/down)
+   * with deadzone filtering and proportional sensitivity scaling.
+   */
+  setTouchJoystick(x: number, y: number, held = true, sensitivity = 1.0): void {
+    const cx = Math.max(-1, Math.min(1, x));
+    const cy = Math.max(-1, Math.min(1, y));
+    this.joystickX = cx;
+    this.joystickY = cy;
+    if (held && (Math.abs(cx) > 0.02 || Math.abs(cy) > 0.02)) {
+      this.notifyDevice('touch');
+    }
+    const deadzone = 0.05;
+    const absX = Math.abs(cx);
+    if (!held || absX <= deadzone) {
+      this.touchSteerTarget = 0;
+      this.touchSteerHeld = held;
+      return;
+    }
+    const normalized = (absX - deadzone) / (1 - deadzone);
+    // Smooth progressive curve (gentle center precision + full lock at outer edge)
+    const curved = Math.pow(normalized, 1.25) * Math.sign(cx);
+    const scaled = Math.max(-1, Math.min(1, curved * Math.max(0.5, Math.min(2.0, sensitivity))));
+    this.touchSteerTarget = scaled;
+    this.touchSteerHeld = true;
+  }
+
+  releaseTouchJoystick(): void {
+    this.joystickX = 0;
+    this.joystickY = 0;
+    this.touchSteerTarget = 0;
+    this.touchSteerHeld = false;
   }
 
   releaseTouchSteer(): void {
+    this.touchSteerTarget = 0;
     this.touchSteerHeld = false;
   }
 
   /**
-   * Smooth self-centering steering spring when the mobile steering wheel or arrows are released.
+   * Smooth steering interpolation when dragging and self-centering spring when released.
    */
   stepTouchSteering(dt: number): number {
-    if (!this.touchSteerHeld && Math.abs(this.touchSteer) > 0.001) {
-      const returnRate = 6.8;
+    if (this.touchSteerHeld) {
+      const followRate = 18.0;
+      const alpha = 1 - Math.exp(-followRate * dt);
+      this.touchSteer += (this.touchSteerTarget - this.touchSteer) * alpha;
+      if (Math.abs(this.touchSteerTarget - this.touchSteer) < 0.004) {
+        this.touchSteer = this.touchSteerTarget;
+      }
+    } else if (Math.abs(this.touchSteer) > 0.001) {
+      const returnRate = 9.5;
       this.touchSteer *= Math.exp(-returnRate * dt);
       if (Math.abs(this.touchSteer) < 0.008) {
         this.touchSteer = 0;
@@ -198,6 +289,19 @@ class InputManager {
 
   getTouchSteer(): number {
     return this.touchSteer;
+  }
+
+  public getDiagnosticsSnapshot(): InputDiagnosticsSnapshot {
+    return {
+      joystickX: this.joystickX,
+      joystickY: this.joystickY,
+      throttle: this.lastSampled.throttle,
+      brake: this.lastSampled.brake,
+      reverse: this.lastSampled.reverse,
+      steeringOutput: this.lastSampled.steer,
+      handbrake: this.lastSampled.handbrake,
+      activeDevice: this.activeDevice,
+    };
   }
 
   setTouchHandbrake(active: boolean): void {
@@ -365,7 +469,7 @@ class InputManager {
     this.queuedShiftDown = false;
     this.queuedDirectGear = null;
 
-    return {
+    const out: DriverInputState = {
       throttle: Math.max(kbThrottle, this.touchThrottle, gpThrottle, rThrottle),
       reverse: Math.max(kbReverse, this.touchReverse, gpReverse, rReverse),
       brake: Math.max(kbBrake, this.touchBrake, gpBrake, rBrake),
@@ -376,6 +480,8 @@ class InputManager {
       shiftDown,
       directGear,
     };
+    this.lastSampled = out;
+    return out;
   }
 }
 

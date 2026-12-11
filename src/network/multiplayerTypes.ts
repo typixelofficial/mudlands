@@ -373,6 +373,9 @@ export interface NetworkDiagnosticsSnapshot {
   reconciliationsCount: number;
   lowBandwidthMode: boolean;
   lastError: string | null;
+  lastApiStatus: number | null;
+  lastApiEndpoint: string | null;
+  lastApiError: string | null;
 }
 
 export interface AdminMultiplayerEventLog {

@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
 import * as THREE from 'three';
+import { Html } from '@react-three/drei';
 import type { VehicleTelemetry } from '../../types/game';
 import {
   createInteriorLeatherTexture,
@@ -10,6 +11,7 @@ import { InstrumentClusterCanvas } from './InstrumentClusterCanvas';
 import { CabinStereoCanvas } from './CabinStereoCanvas';
 import { DriverRigModule, type DriverRigHandle } from './DriverRigModule';
 import { useGameStore } from '../../store/useGameStore';
+import { YoutubeDashboardPlayer } from '../../ui/YoutubeDashboardPlayer';
 
 // Exact cockpit-space gear lever pivot (positioned cleanly below the floating center infotainment screen)
 const GEAR_BASE_POS = new THREE.Vector3(0.01, 0.49, -0.09);
@@ -108,6 +110,28 @@ export const JeepInteriorModule = forwardRef<JeepInteriorHandle>(function JeepIn
   const rearMirrorMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const mirrorCharmRef = useRef<THREE.Group>(null);
   const driverRigRef = useRef<DriverRigHandle>(null);
+
+  // Live 3D dashboard YouTube screen visibility (strictly single-instance with VehicleInfotainmentModal)
+  const cameraMode = useGameStore((s) => s.cameraMode);
+  const youtubeVideoId = useGameStore((s) => s.youtubeVideoId);
+  const youtubeVideoTitle = useGameStore((s) => s.youtubeVideoTitle);
+  const infotainmentTab = useGameStore((s) => s.infotainmentTab);
+  const activePanel = useGameStore((s) => s.activePanel);
+  const isPaused = useGameStore((s) => s.isPaused);
+  const cockpitDashFocus = useGameStore((s) => s.cockpitDashFocus);
+  const show3dYoutubeScreen = Boolean(
+    youtubeVideoId &&
+      cameraMode === 'cockpit' &&
+      infotainmentTab === 'youtube' &&
+      activePanel !== 'infotainment' &&
+      !isPaused
+  );
+
+  useEffect(() => {
+    return () => {
+      delete document.body.dataset.dashHover;
+    };
+  }, []);
 
   const animRef = useRef({
     gearPitch: -0.22,
@@ -564,6 +588,26 @@ export const JeepInteriorModule = forwardRef<JeepInteriorHandle>(function JeepIn
               metalness={0.04}
             />
           </mesh>
+
+          {/* Physical 3D Dashboard Embedded YouTube 16:9 Display (480x270 @ distanceFactor 0.30 = 0.36 x 0.2025 m) */}
+          {show3dYoutubeScreen && youtubeVideoId && (
+            <Html
+              transform
+              distanceFactor={0.3}
+              position={[0, 0, 0.0155]}
+              zIndexRange={[15, 1]}
+              style={{ pointerEvents: 'auto' }}
+            >
+              <YoutubeDashboardPlayer
+                videoId={youtubeVideoId}
+                title={youtubeVideoTitle}
+                variant="dashboard3d"
+                dashFocused={cockpitDashFocus}
+                onFocusToggle={() => useGameStore.getState().toggleCockpitDashFocus()}
+                onExpand={() => useGameStore.getState().openInfotainment('youtube')}
+              />
+            </Html>
+          )}
         </group>
 
         {/* LOWER CENTER STACK: PHYSICAL STEREO ROTARY KNOBS, HVAC CLIMATE DIALS & ROCKER SWITCHES */}

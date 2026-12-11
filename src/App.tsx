@@ -15,6 +15,7 @@ import { KeralaFullMapModal } from './ui/KeralaFullMapModal';
 import { VehicleInfotainmentModal } from './ui/VehicleInfotainmentModal';
 import { MultiplayerHubModal } from './ui/MultiplayerHubModal';
 import { MultiplayerOverlayHUD } from './ui/MultiplayerOverlayHUD';
+import { DevDiagnosticsPanel } from './ui/DevDiagnosticsPanel';
 import { OfficialWebsite } from './website/OfficialWebsite';
 import { LegalPages } from './website/LegalPages';
 import { AdminDashboard } from './website/AdminDashboard';
@@ -481,6 +482,7 @@ function MudlandsGameShell({
       />
       <MusicPlayerWidget />
       <TouchControls />
+      {import.meta.env.DEV && <DevDiagnosticsPanel />}
       <LoadingOverlay />
     </main>
   );

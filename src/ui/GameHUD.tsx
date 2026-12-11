@@ -124,6 +124,7 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
   const mpRemotePlayers = useMultiplayerStore((s) => s.remotePlayerMetas);
   const mpActiveConvoy = useMultiplayerStore((s) => s.activeConvoy);
   const mpStatus = useMultiplayerStore((s) => s.diagnostics.status);
+  const touchControlsOverride = useGameStore((s) => s.touchControlsOverride);
 
   const cycleCameraMode = useGameStore((s) => s.cycleCameraMode);
   const toggleRearCamera = useGameStore((s) => s.toggleRearCamera);
@@ -154,6 +155,23 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
 
   const [controlsDrawerOpen, setControlsDrawerOpen] = useState(false);
   const [clockText, setClockText] = useState(() => formatLocalClock(new Date()));
+  const [isTouchDevice, setIsTouchDevice] = useState(false);
+
+  useEffect(() => {
+    const detect = () => {
+      const hasTouch =
+        'ontouchstart' in window ||
+        navigator.maxTouchPoints > 0 ||
+        window.matchMedia('(pointer: coarse)').matches;
+      setIsTouchDevice(hasTouch);
+    };
+    detect();
+    window.addEventListener('resize', detect);
+    return () => window.removeEventListener('resize', detect);
+  }, []);
+
+  const touchActive =
+    touchControlsOverride === 'on' || (touchControlsOverride === 'auto' && isTouchDevice);
 
   useEffect(() => {
     const id = window.setInterval(() => setClockText(formatLocalClock(new Date())), 5000);
@@ -332,11 +350,15 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
 
       {/* === TOP-LEFT: ACTIVE MISSION OBJECTIVE ONLY (KEEPS SKYLINE CLEAR) === */}
       {career.activeMission && activeMissionDef && (
-        <div className="pointer-events-auto absolute left-4 top-4 max-w-[250px] bg-black/78 backdrop-blur-md border border-white/12 border-t-2 border-t-[#f5c542] px-3.5 py-2.5 shadow-xl">
+        <div
+          className={`pointer-events-auto absolute max-w-[230px] bg-black/78 backdrop-blur-md border border-white/12 border-t-2 border-t-[#f5c542] px-3 py-2 shadow-xl ${
+            touchActive ? 'left-3 top-[168px]' : 'left-4 top-4'
+          }`}
+        >
           <div className="font-mono text-[9.5px] uppercase tracking-[0.2em] text-[#f5c542]">
             {career.activeMission.cargoLoaded ? 'Deliver Cargo' : 'Load Cargo'}
           </div>
-          <div className="mt-0.5 truncate font-display text-base font-medium tracking-wide uppercase text-white">
+          <div className="mt-0.5 truncate font-display text-sm font-medium tracking-wide uppercase text-white">
             {activeMissionDef.title}
           </div>
           <div className="mt-0.5 text-[11px] text-zinc-300 truncate">
@@ -347,8 +369,12 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
         </div>
       )}
 
-      {/* === BOTTOM-LEFT: CLASSIC GTA V RECTANGULAR RADAR + HEALTH / FUEL BARS === */}
-      <div className="pointer-events-auto absolute bottom-4 left-4 flex flex-col gap-1">
+      {/* === RADAR + HEALTH / FUEL BARS (MOVES TO TOP-LEFT ON TOUCH DEVICES SO JOYSTICK IS 100% UNBLOCKED) === */}
+      <div
+        className={`pointer-events-auto absolute flex flex-col gap-1 ${
+          touchActive ? 'top-3 left-3' : 'bottom-4 left-4'
+        }`}
+      >
         <div
           onClick={() => openPanel('kerala_map')}
           role="button"
@@ -568,14 +594,26 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
           >
             <Globe className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">
-              {mpCurrentRoom ? `Online · ${mpCurrentRoom.playerCount}` : 'Online'}
+              {mpStatus === 'connected'
+                ? mpCurrentRoom
+                  ? `Online · ${mpCurrentRoom.playerCount}`
+                  : 'Online'
+                : mpStatus === 'connecting' || mpStatus === 'authenticating'
+                  ? 'Connecting'
+                  : mpStatus === 'reconnecting'
+                    ? 'Reconnecting'
+                    : 'Offline'}
             </span>
             <span
               className={`h-1.5 w-1.5 rounded-full ${
-                mpCurrentRoom
-                  ? 'bg-emerald-400'
-                  : mpStatus === 'connected'
-                    ? 'bg-[#38bdf8]'
+                mpStatus === 'connected'
+                  ? mpCurrentRoom
+                    ? 'bg-emerald-400'
+                    : 'bg-[#38bdf8]'
+                  : mpStatus === 'connecting' ||
+                      mpStatus === 'authenticating' ||
+                      mpStatus === 'reconnecting'
+                    ? 'bg-amber-400 animate-pulse'
                     : 'bg-zinc-500'
               }`}
             />
@@ -949,9 +987,17 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
         </div>
       )}
 
-      {/* === BOTTOM-RIGHT: SLEEK GTA DIGITAL SPEEDOMETER, RPM & GEAR === */}
-      <div className="pointer-events-none absolute bottom-4 right-4 flex items-end gap-3">
-        <div className="w-48 border border-white/12 border-t-2 border-t-[#38bdf8] bg-black/74 backdrop-blur-md px-3.5 py-2.5 text-white shadow-2xl">
+      {/* === SLEEK GTA DIGITAL SPEEDOMETER, RPM & GEAR (SHIFTS UP ON TOUCH SO PEDALS ARE 100% UNBLOCKED) === */}
+      <div
+        className={`pointer-events-none absolute right-3.5 flex items-end gap-3 ${
+          touchActive ? 'top-[76px]' : 'bottom-4 right-4'
+        }`}
+      >
+        <div
+          className={`border border-white/12 border-t-2 border-t-[#38bdf8] bg-black/74 backdrop-blur-md text-white shadow-2xl ${
+            touchActive ? 'w-36 px-2.5 py-1.5' : 'w-48 px-3.5 py-2.5'
+          }`}
+        >
           <div className="flex items-baseline justify-between">
             <div className="flex items-baseline gap-1.5 tabular-nums">
               <span className="font-display text-5xl font-normal leading-none tracking-tight text-white">

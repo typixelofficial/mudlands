@@ -219,11 +219,12 @@ export function PauseAndSettingsModal({
                     <p className="text-xs font-display font-medium tracking-[0.16em] uppercase text-zinc-200">
                       Mobile Steering Mode
                     </p>
-                    <div className="grid grid-cols-2 gap-1.5">
+                    <div className="grid grid-cols-3 gap-1.5">
                       {(
                         [
-                          { id: 'wheel', label: 'Steering Wheel' },
-                          { id: 'arrows', label: 'Left / Right Arrows' },
+                          { id: 'joystick', label: 'Joystick' },
+                          { id: 'wheel', label: 'Wheel' },
+                          { id: 'arrows', label: 'Arrows' },
                         ] as const
                       ).map((opt) => (
                         <button
@@ -241,7 +242,7 @@ export function PauseAndSettingsModal({
                       ))}
                     </div>
                     <p className="text-[11px] text-zinc-500">
-                      Rotatable wheel links directly to Rapier3D steering & cockpit hands.
+                      Analog joystick, rotatable wheel, or directional arrows — all feed directly into Rapier3D physics.
                     </p>
                   </div>
                 </div>

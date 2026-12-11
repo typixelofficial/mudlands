@@ -189,7 +189,36 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
 
   useEffect(() => {
     soundEngine.setPaused(isPaused);
+    if (isPaused) {
+      const s = useGameStore.getState();
+      cabinMusicPlayer.syncState({
+        playing: false,
+        trackIndex: s.musicTrackIndex,
+        volume: s.musicVolume,
+        muted: true,
+        inCockpit: s.cameraMode === 'cockpit',
+        customTracks: s.customTracks,
+      });
+    }
   }, [isPaused]);
+
+  // Clean up cabin music and pause YouTube when exiting vehicle/world
+  useEffect(() => {
+    return () => {
+      const s = useGameStore.getState();
+      cabinMusicPlayer.syncState({
+        playing: false,
+        trackIndex: s.musicTrackIndex,
+        volume: s.musicVolume,
+        muted: true,
+        inCockpit: true,
+        customTracks: s.customTracks,
+      });
+      if (s.youtubePlaying) {
+        s.setYoutubePlaying(false);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     soundEngine.setHorn(hornActive && !isPaused, hornId);

@@ -576,10 +576,39 @@ async function startServer() {
   app.disable('x-powered-by');
   app.use(express.json({ limit: '256kb' }));
 
-  // Basic security headers for API responses
-  app.use('/api', (_req, res, next) => {
+  // Basic security headers & CORS support for API responses
+  const configuredCorsOrigins = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
+  app.use('/api', (req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+    const rawOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    if (rawOrigin) {
+      const normalizedOrigin = rawOrigin.replace(/\/+$/, '');
+      const isValidHttpOrigin = /^https?:\/\/[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(normalizedOrigin);
+      const isAllowed =
+        configuredCorsOrigins.length > 0
+          ? configuredCorsOrigins.includes(normalizedOrigin)
+          : isValidHttpOrigin && req.path.startsWith('/mp/');
+
+      if (isAllowed) {
+        res.setHeader('Access-Control-Allow-Origin', normalizedOrigin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+        res.setHeader('Access-Control-Max-Age', '600');
+      }
+    }
+
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+
     next();
   });
 

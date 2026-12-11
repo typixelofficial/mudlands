@@ -192,6 +192,8 @@ interface GameState {
   cockpitDashFocus: boolean;
   youtubeVideoId: string | null;
   youtubeVideoTitle: string;
+  youtubePlaying: boolean;
+  youtubeMuted: boolean;
   youtubeMinimized: boolean;
   rearCamAutoReverse: boolean;
   prevCameraBeforeReverse: CameraMode | null;
@@ -328,6 +330,8 @@ interface GameState {
   setCockpitDashFocus: (focused: boolean) => void;
   toggleCockpitDashFocus: () => void;
   setYoutubeVideo: (videoId: string | null, title?: string) => void;
+  setYoutubePlaying: (playing: boolean) => void;
+  setYoutubeMuted: (muted: boolean) => void;
   setYoutubeMinimized: (minimized: boolean) => void;
   toggleRearCamera: () => void;
   setRearCamAutoReverse: (enabled: boolean) => void;
@@ -668,6 +672,8 @@ export const useGameStore = create<GameState>((set, get) => ({
   cockpitDashFocus: false,
   youtubeVideoId: null,
   youtubeVideoTitle: '',
+  youtubePlaying: false,
+  youtubeMuted: false,
   youtubeMinimized: false,
   rearCamAutoReverse: true,
   prevCameraBeforeReverse: null,
@@ -891,8 +897,19 @@ export const useGameStore = create<GameState>((set, get) => ({
     })),
   setAudioMuted: (muted) => set({ audioMuted: muted }),
   setAudioVolume: (volume) => set({ audioVolume: Math.max(0, Math.min(1, volume)) }),
-  toggleMusicPlay: () => set((s) => ({ musicPlaying: !s.musicPlaying })),
-  setMusicPlaying: (musicPlaying) => set({ musicPlaying }),
+  toggleMusicPlay: () =>
+    set((s) => {
+      const next = !s.musicPlaying;
+      return {
+        musicPlaying: next,
+        youtubePlaying: next ? false : s.youtubePlaying,
+      };
+    }),
+  setMusicPlaying: (musicPlaying) =>
+    set((s) => ({
+      musicPlaying,
+      youtubePlaying: musicPlaying ? false : s.youtubePlaying,
+    })),
   nextMusicTrack: (totalTracks) =>
     set((s) => {
       if (totalTracks <= 0) return { musicTrackIndex: 0 };
@@ -908,7 +925,8 @@ export const useGameStore = create<GameState>((set, get) => ({
     set((s) => ({
       musicTrackIndex: totalTracks > 0 ? (s.musicTrackIndex - 1 + totalTracks) % totalTracks : 0,
     })),
-  selectMusicTrack: (index) => set({ musicTrackIndex: Math.max(0, index), musicPlaying: true }),
+  selectMusicTrack: (index) =>
+    set({ musicTrackIndex: Math.max(0, index), musicPlaying: true, youtubePlaying: false }),
   setMusicVolume: (musicVolume) => set({ musicVolume: Math.max(0, Math.min(1, musicVolume)) }),
   toggleMusicShuffle: () => set((s) => ({ musicShuffle: !s.musicShuffle })),
   cycleMusicRepeat: () =>
@@ -922,6 +940,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       customTracks: [...s.customTracks, ...tracks],
       musicTrackIndex: 4 + s.customTracks.length,
       musicPlaying: true,
+      youtubePlaying: false,
     })),
   openInfotainment: (tab) =>
     set((s) => ({
@@ -937,9 +956,17 @@ export const useGameStore = create<GameState>((set, get) => ({
     set((s) => ({
       youtubeVideoId: videoId,
       youtubeVideoTitle: title ?? (videoId ? s.youtubeVideoTitle : ''),
+      youtubePlaying: Boolean(videoId),
+      infotainmentTab: videoId ? 'youtube' : s.infotainmentTab,
       // Pause built-in FM stereo when starting YouTube playback so audio never clashes
       musicPlaying: videoId ? false : s.musicPlaying,
     })),
+  setYoutubePlaying: (youtubePlaying) =>
+    set((s) => ({
+      youtubePlaying: Boolean(youtubePlaying && s.youtubeVideoId),
+      musicPlaying: youtubePlaying && s.youtubeVideoId ? false : s.musicPlaying,
+    })),
+  setYoutubeMuted: (youtubeMuted) => set({ youtubeMuted }),
   setYoutubeMinimized: (youtubeMinimized) => set({ youtubeMinimized }),
   toggleRearCamera: () =>
     set((s) => {

@@ -49,6 +49,8 @@ import {
 import { NH66_HIGHWAY_PATH, SH17_STATE_HIGHWAY_PATH } from '../world/roadNetwork';
 import { getVehicleConfigById } from '../physics/vehicleConfig';
 import { soundEngine } from '../audio/soundEngine';
+import { extractValidYoutubeVideoId } from '../audio/youtubeBridge';
+import { YoutubeDashboardPlayer } from './YoutubeDashboardPlayer';
 
 interface YoutubeSearchItem {
   videoId: string;
@@ -74,31 +76,8 @@ function formatMmSs(sec: number): string {
   return `${m}:${String(rem).padStart(2, '0')}`;
 }
 
-/**
- * Strictly extracts a valid 11-character YouTube Video ID from a direct ID or official YouTube URL.
- */
 function parseYoutubeVideoId(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (/^[A-Za-z0-9_-]{11}$/.test(trimmed)) return trimmed;
-  try {
-    const parsed = new URL(trimmed);
-    const host = parsed.hostname.replace(/^www\./, '');
-    if (host === 'youtu.be') {
-      const id = parsed.pathname.replace(/^\//, '').split('/')[0];
-      return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
-    }
-    if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'music.youtube.com') {
-      const v = parsed.searchParams.get('v');
-      if (v && /^[A-Za-z0-9_-]{11}$/.test(v)) return v;
-      const parts = parsed.pathname.split('/').filter(Boolean);
-      if ((parts[0] === 'embed' || parts[0] === 'shorts') && parts[1] && /^[A-Za-z0-9_-]{11}$/.test(parts[1])) {
-        return parts[1];
-      }
-    }
-  } catch {
-    return null;
-  }
-  return null;
+  return extractValidYoutubeVideoId(raw);
 }
 
 function mapPt(x: number, z: number, size: number, zoom: number, cx: number, cz: number): [number, number] {
@@ -159,9 +138,9 @@ export function VehicleInfotainmentModal() {
 
   const youtubeVideoId = useGameStore((s) => s.youtubeVideoId);
   const youtubeVideoTitle = useGameStore((s) => s.youtubeVideoTitle);
-  const youtubeMinimized = useGameStore((s) => s.youtubeMinimized);
+  const isPaused = useGameStore((s) => s.isPaused);
   const setYoutubeVideo = useGameStore((s) => s.setYoutubeVideo);
-  const setYoutubeMinimized = useGameStore((s) => s.setYoutubeMinimized);
+  const setYoutubePlaying = useGameStore((s) => s.setYoutubePlaying);
 
   const navigationTargetId = useGameStore((s) => s.navigationTargetId);
   const setNavigationTargetId = useGameStore((s) => s.setNavigationTargetId);
@@ -193,15 +172,10 @@ export function VehicleInfotainmentModal() {
   const [ytSearchError, setYtSearchError] = useState<string | null>(null);
   const [ytResults, setYtResults] = useState<YoutubeSearchItem[]>([]);
   const [ytQueueIndex, setYtQueueIndex] = useState<number>(-1);
-  const [ytPlayingState, setYtPlayingState] = useState(true);
-  const [ytVolume, setYtVolume] = useState(75);
-  const ytIframeRef = useRef<HTMLIFrameElement>(null);
 
   // Smartphone Companion QR Code state
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
-
-  const isVehicleMoving = telemetry.speedKmh > 5;
 
   // Update digital clock every 10s, and music progress/spectrum at 10Hz while open
   useEffect(() => {
@@ -252,15 +226,6 @@ export function VehicleInfotainmentModal() {
       .catch(() => setQrDataUrl(null));
   }, [controllerRoomCode]);
 
-  const sendYtCommand = (func: string, args: unknown[] = []) => {
-    const win = ytIframeRef.current?.contentWindow;
-    if (!win) return;
-    win.postMessage(
-      JSON.stringify({ event: 'command', func, args }),
-      'https://www.youtube-nocookie.com'
-    );
-  };
-
   const handleYoutubeSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     const q = ytQuery.trim();
@@ -306,7 +271,7 @@ export function VehicleInfotainmentModal() {
     }
     setYtDirectError(null);
     setYoutubeVideo(id, `YouTube · ${id}`);
-    setYtPlayingState(true);
+    setYoutubePlaying(true);
     setYtDirectUrl('');
   };
 
@@ -314,7 +279,7 @@ export function VehicleInfotainmentModal() {
     soundEngine.playUiClick();
     setYtQueueIndex(idx);
     setYoutubeVideo(item.videoId, item.title);
-    setYtPlayingState(true);
+    setYoutubePlaying(true);
   };
 
   const handleYtStep = (delta: number) => {
@@ -357,71 +322,21 @@ export function VehicleInfotainmentModal() {
     );
   }, [selectedLandmark, telemetry.position]);
 
-  const ytEmbedSrc = youtubeVideoId
-    ? `https://www.youtube-nocookie.com/embed/${youtubeVideoId}?autoplay=1&enablejsapi=1&rel=0&modestbranding=1`
-    : null;
-
-  // Compact persistent YouTube minimized audio bar when Infotainment modal is closed
+  // When modal is closed:
+  // - If in Cockpit View on the YouTube tab (and unpaused), the physical 3D dashboard screen owns the single YT player.
+  // - Otherwise (Chase/Rear view or another dashboard tab), mount a single non-overlapping top-center audio strip.
   if (!isOpen) {
     if (!youtubeVideoId) return null;
+    const ownedBy3dCockpitScreen = cameraMode === 'cockpit' && tab === 'youtube' && !isPaused;
+    if (ownedBy3dCockpitScreen) return null;
     return (
-      <div className="fixed bottom-4 left-4 z-30 flex items-center gap-3 rounded-xl border border-white/12 bg-[#111317]/95 px-3 py-2 text-zinc-100 shadow-2xl">
-        <div className="relative h-9 w-14 overflow-hidden rounded-md border border-white/10 bg-black">
-          {ytEmbedSrc && (
-            <iframe
-              ref={ytIframeRef}
-              title="YouTube Cabin Audio"
-              src={ytEmbedSrc}
-              allow="autoplay; encrypted-media"
-              className={`h-full w-full ${isVehicleMoving ? 'opacity-15 pointer-events-none' : ''}`}
-            />
-          )}
-          {isVehicleMoving && (
-            <div className="absolute inset-0 flex items-center justify-center bg-black/75 text-[9px] font-bold uppercase tracking-wider text-orange-400">
-              AUDIO
-            </div>
-          )}
-        </div>
-        <div className="max-w-[160px]">
-          <div className="truncate text-xs font-semibold text-white">
-            {youtubeVideoTitle || 'YouTube Audio'}
-          </div>
-          <div className="text-[10px] text-zinc-400">
-            {isVehicleMoving ? 'Driving audio mode' : 'Parked · Tap to expand'}
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={() => {
-            if (ytPlayingState) {
-              sendYtCommand('pauseVideo');
-              setYtPlayingState(false);
-            } else {
-              sendYtCommand('playVideo');
-              setYtPlayingState(true);
-            }
-          }}
-          className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-orange-500"
-          title={ytPlayingState ? 'Pause' : 'Play'}
-        >
-          {ytPlayingState ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-        </button>
-        <button
-          type="button"
-          onClick={() => openInfotainment('youtube')}
-          className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/8 text-zinc-300 hover:bg-white/15 hover:text-white"
-          title="Open Infotainment"
-        >
-          <Maximize2 className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={() => setYoutubeVideo(null)}
-          className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/8 text-zinc-400 hover:bg-red-500/20 hover:text-red-300"
-          title="Stop YouTube"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
+      <div className="pointer-events-none fixed top-14 left-1/2 -translate-x-1/2 z-20 flex justify-center">
+        <YoutubeDashboardPlayer
+          videoId={youtubeVideoId}
+          title={youtubeVideoTitle}
+          variant="audioBar"
+          onExpand={() => openInfotainment('youtube')}
+        />
       </div>
     );
   }
@@ -897,120 +812,50 @@ export function VehicleInfotainmentModal() {
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
                 {/* Player Stage */}
                 <div className="flex flex-col gap-3 lg:col-span-7">
-                  <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-white/12 bg-black">
-                    {ytEmbedSrc ? (
-                      <>
-                        <iframe
-                          ref={ytIframeRef}
-                          title="YouTube Official Cabin Player"
-                          src={ytEmbedSrc}
-                          allow="autoplay; encrypted-media; picture-in-picture"
-                          allowFullScreen
-                          className={`h-full w-full ${
-                            isVehicleMoving || youtubeMinimized ? 'opacity-10 pointer-events-none' : ''
-                          }`}
-                        />
-                        {(isVehicleMoving || youtubeMinimized) && (
-                          <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#0d1015]/92 p-5 text-center">
-                            <ShieldAlert className="mb-2 h-8 w-8 text-orange-400" />
-                            <div className="font-display text-base font-bold text-white">
-                              {isVehicleMoving
-                                ? 'Driving Safety Mode — Audio Only'
-                                : 'Minimized Music Mode'}
-                            </div>
-                            <div className="mt-1 max-w-xs text-xs text-zinc-400">
-                              {isVehicleMoving
-                                ? 'Full video unlocks automatically when the vehicle is parked (< 5 km/h). Audio continues playing.'
-                                : 'Video hidden for distraction-free cabin audio. Switch back anytime while parked.'}
-                            </div>
-                            {!isVehicleMoving && (
-                              <button
-                                type="button"
-                                onClick={() => setYoutubeMinimized(false)}
-                                className="mt-3 rounded-lg bg-orange-500 px-3 py-1.5 text-xs font-bold text-black hover:bg-orange-400"
-                              >
-                                Show Full Video
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </>
-                    ) : (
-                      <div className="flex h-full flex-col items-center justify-center p-6 text-center text-zinc-400">
-                        <Youtube className="mb-2 h-10 w-10 text-red-500" />
-                        <div className="text-sm font-semibold text-zinc-200">
-                          Official YouTube Cabin Player
-                        </div>
-                        <div className="mt-1 max-w-sm text-xs text-zinc-400">
-                          Search using YouTube Data API v3 or paste any YouTube URL / Video ID to play via official privacy-enhanced embed.
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Playback Controls */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#161a21] px-3 py-2.5">
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleYtStep(-1)}
-                        disabled={ytResults.length === 0}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/8 text-zinc-200 hover:bg-white/15 disabled:opacity-40"
-                      >
-                        <SkipBack className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!youtubeVideoId}
-                        onClick={() => {
-                          if (ytPlayingState) {
-                            sendYtCommand('pauseVideo');
-                            setYtPlayingState(false);
-                          } else {
-                            sendYtCommand('playVideo');
-                            setYtPlayingState(true);
-                          }
-                        }}
-                        className="flex h-8 items-center gap-1.5 rounded-lg bg-orange-500 px-3 text-xs font-bold text-black hover:bg-orange-400 disabled:opacity-40"
-                      >
-                        {ytPlayingState ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                        <span>{ytPlayingState ? 'Pause' : 'Play'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleYtStep(1)}
-                        disabled={ytResults.length === 0}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/8 text-zinc-200 hover:bg-white/15 disabled:opacity-40"
-                      >
-                        <SkipForward className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <Volume2 className="h-3.5 w-3.5 text-zinc-400" />
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={ytVolume}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          setYtVolume(v);
-                          sendYtCommand('setVolume', [v]);
-                        }}
-                        className="w-20 accent-orange-500"
+                  {youtubeVideoId ? (
+                    <>
+                      <YoutubeDashboardPlayer
+                        videoId={youtubeVideoId}
+                        title={youtubeVideoTitle}
+                        variant="modal"
                       />
-                      <button
-                        type="button"
-                        onClick={() => setYoutubeMinimized(!youtubeMinimized)}
-                        disabled={!youtubeVideoId}
-                        className="flex items-center gap-1 rounded-lg bg-white/8 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-200 hover:bg-white/15 disabled:opacity-40"
-                      >
-                        {youtubeMinimized ? <Maximize2 className="h-3.5 w-3.5" /> : <Minimize2 className="h-3.5 w-3.5" />}
-                        <span>{youtubeMinimized ? 'Video' : 'Music Mode'}</span>
-                      </button>
+                      {ytResults.length > 0 && (
+                        <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#161a21] px-3 py-2">
+                          <span className="text-[11px] font-mono text-zinc-400">
+                            Queue ({ytQueueIndex + 1}/{ytResults.length})
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleYtStep(-1)}
+                              className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/8 text-zinc-200 hover:bg-white/15 cursor-pointer"
+                              title="Previous Video"
+                            >
+                              <SkipBack className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleYtStep(1)}
+                              className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/8 text-zinc-200 hover:bg-white/15 cursor-pointer"
+                              title="Next Video"
+                            >
+                              <SkipForward className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="flex aspect-video w-full flex-col items-center justify-center rounded-2xl border border-white/12 bg-black p-6 text-center text-zinc-400">
+                      <Youtube className="mb-2 h-10 w-10 text-red-500" />
+                      <div className="text-sm font-semibold text-zinc-200">
+                        In-Vehicle YouTube Dashboard Player
+                      </div>
+                      <div className="mt-1 max-w-sm text-xs text-zinc-400 leading-relaxed">
+                        Load any embeddable YouTube URL or 11-character Video ID. Once loaded, close this panel to watch directly on the 3D cockpit dashboard screen with full cabin audio.
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
 
                 {/* Search + Direct URL Controls */}
