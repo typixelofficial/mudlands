@@ -10,6 +10,7 @@ import {
   Eye,
   EyeOff,
   Fuel,
+  Globe,
   Lightbulb,
   Map as MapIcon,
   Monitor,
@@ -23,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { useGameStore } from '../store/useGameStore';
+import { useMultiplayerStore } from '../store/useMultiplayerStore';
 import { MUD01_LANDMARKS } from '../world/regions';
 import {
   ASPHALT_ROAD_PATH,
@@ -116,6 +118,12 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
   const recentEarningsSummary = useGameStore((s) => s.recentEarningsSummary);
   const recentMissionNotice = useGameStore((s) => s.recentMissionNotice);
   const keralaGeoTelemetry = useGameStore((s) => s.keralaGeoTelemetry);
+  const keralaWorldOrigin = useGameStore((s) => s.keralaWorldOrigin);
+
+  const mpCurrentRoom = useMultiplayerStore((s) => s.currentRoom);
+  const mpRemotePlayers = useMultiplayerStore((s) => s.remotePlayerMetas);
+  const mpActiveConvoy = useMultiplayerStore((s) => s.activeConvoy);
+  const mpStatus = useMultiplayerStore((s) => s.diagnostics.status);
 
   const cycleCameraMode = useGameStore((s) => s.cycleCameraMode);
   const toggleRearCamera = useGameStore((s) => s.toggleRearCamera);
@@ -365,6 +373,56 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
                 </g>
               );
             })()}
+            {/* Online Room & Convoy Players on Radar */}
+            {Object.values(mpRemotePlayers).map((rp) => {
+              const localX = rp.worldX - keralaWorldOrigin.x;
+              const localZ = rp.worldZ - keralaWorldOrigin.z;
+              if (Math.abs(localX) > TERRAIN_HALF * 1.05 || Math.abs(localZ) > TERRAIN_HALF * 1.05) {
+                return null;
+              }
+              const [rx, rz] = mapToRadar(localX, localZ, radarSize);
+              const isLeader = mpActiveConvoy?.leaderId === rp.playerId;
+              const isConvoy =
+                Boolean(mpActiveConvoy) &&
+                mpActiveConvoy?.members.some((m) => m.playerId === rp.playerId);
+              return (
+                <circle
+                  key={rp.playerId}
+                  cx={rx}
+                  cy={rz}
+                  r={isLeader ? 3.4 : isConvoy ? 2.9 : 2.4}
+                  fill={isLeader ? '#facc15' : isConvoy ? '#22d3ee' : '#34d399'}
+                  stroke="#090d12"
+                  strokeWidth="0.9"
+                />
+              );
+            })}
+            {/* Active Co-op Mission Target Beacon */}
+            {mpActiveConvoy?.activeMission &&
+              mpActiveConvoy.activeMission.status === 'active' &&
+              (() => {
+                const m = mpActiveConvoy.activeMission;
+                const myId = useMultiplayerStore.getState().account?.playerId;
+                const me = m.participants.find((p) => p.playerId === myId);
+                const tgt = me?.cargoLoaded ? m.delivery : m.pickup;
+                const lx = tgt.worldX - keralaWorldOrigin.x;
+                const lz = tgt.worldZ - keralaWorldOrigin.z;
+                if (Math.abs(lx) > TERRAIN_HALF * 1.1 || Math.abs(lz) > TERRAIN_HALF * 1.1) {
+                  return null;
+                }
+                const [tx, tz] = mapToRadar(lx, lz, radarSize);
+                return (
+                  <circle
+                    cx={tx}
+                    cy={tz}
+                    r="4.2"
+                    fill="none"
+                    stroke="#22d3ee"
+                    strokeWidth="1.5"
+                    strokeDasharray="2 1.5"
+                  />
+                );
+              })()}
             {/* Player Heading Triangle */}
             <g transform={`translate(${playerRx.toFixed(1)}, ${playerRz.toFixed(1)}) rotate(${telemetry.headingDeg.toFixed(1)})`}>
               <polygon points="0,-6 4.5,5 0,2.5 -4.5,5" fill="#ffffff" stroke="#f97316" strokeWidth="1.1" />
@@ -483,6 +541,34 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
           )}
           <span className="hidden sm:inline">Screen</span>
           {controllerConnected && <Bluetooth className="h-3 w-3 text-emerald-400" />}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            soundEngine.playUiClick();
+            openPanel('multiplayer');
+          }}
+          title="Online Multiplayer & Convoys (N)"
+          className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition ${
+            mpCurrentRoom
+              ? 'border-emerald-500/55 bg-emerald-950/75 text-emerald-200 hover:bg-emerald-500 hover:text-black'
+              : 'border-white/14 bg-[#111419]/90 text-zinc-200 hover:border-orange-500/60 hover:text-white'
+          }`}
+        >
+          <Globe className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">
+            {mpCurrentRoom ? `Online · ${mpCurrentRoom.playerCount}` : 'Online'}
+          </span>
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              mpCurrentRoom
+                ? 'bg-emerald-400'
+                : mpStatus === 'connected'
+                  ? 'bg-amber-400'
+                  : 'bg-zinc-500'
+            }`}
+          />
         </button>
 
         <button
@@ -679,6 +765,17 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
             >
               <MapIcon className="h-3.5 w-3.5" />
               <span>Kerala Map</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setControlsDrawerOpen(false);
+                openPanel('multiplayer');
+              }}
+              className="flex items-center justify-center gap-1.5 rounded-lg bg-emerald-500/18 py-2 font-semibold text-emerald-200 hover:bg-emerald-500 hover:text-black"
+            >
+              <Globe className="h-3.5 w-3.5" />
+              <span>Online (N)</span>
             </button>
             <button
               type="button"

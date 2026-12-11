@@ -119,7 +119,8 @@ export type ActivePanelType =
   | 'missions'
   | 'garage'
   | 'kerala_map'
-  | 'infotainment';
+  | 'infotainment'
+  | 'multiplayer';
 
 export interface WinchActionCommand {
   id: number;
@@ -338,6 +339,7 @@ interface GameState {
     deviceName?: string | null;
   }) => void;
   setBluetoothGamepadName: (name: string | null) => void;
+  creditVerifiedOnlineReward: (amountInr: number, reason: string) => void;
   setHudCollapsed: (collapsed: boolean) => void;
   togglePanel: (panel: Exclude<ActivePanelType, 'none'>) => void;
   openPanel: (panel: ActivePanelType) => void;
@@ -1914,5 +1916,26 @@ export const useGameStore = create<GameState>((set, get) => ({
         ? { position: data.lastPosition, yaw: data.lastYaw }
         : null,
     })),
+
+  creditVerifiedOnlineReward: (amountInr, reason) =>
+    set((s) => {
+      if (!Number.isFinite(amountInr) || amountInr <= 0) return s;
+      const cleanAmt = Math.round(amountInr);
+      const entry: WalletLedgerEntry = {
+        id: `mp-rew-${Date.now()}`,
+        kind: 'mission_reward',
+        label: reason,
+        amountInr: cleanAmt,
+        balanceAfterInr: s.moneyInr + cleanAmt,
+        timestamp: Date.now(),
+      };
+      return {
+        moneyInr: s.moneyInr + cleanAmt,
+        career: {
+          ...s.career,
+          walletLedger: [entry, ...s.career.walletLedger].slice(0, 60),
+        },
+      };
+    }),
 }));
 

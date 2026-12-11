@@ -31,6 +31,8 @@ import { TireTrackSystem, type TireTrackHandle } from './TireTrackSystem';
 import { WinchAndRecoveryVisuals, type WinchVisualsHandle } from './WinchAndRecoveryVisuals';
 import { TrafficAndNpcSystem, type TrafficAndNpcHandle } from './TrafficAndNpcSystem';
 import { detectSoftwareGl } from './detectSoftwareGl';
+import { multiplayerClient } from '../network/multiplayerClient';
+import { useMultiplayerStore } from '../store/useMultiplayerStore';
 
 interface GameSimulationLoopProps {
   propsLayout: WorldPropLayout;
@@ -191,13 +193,75 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
 
   useEffect(() => {
     soundEngine.setHorn(hornActive && !isPaused, hornId);
+    multiplayerClient.sendHorn(hornActive && !isPaused);
   }, [hornActive, hornId, isPaused]);
 
-  // Sync per-vehicle acoustic sound profile whenever active vehicle changes
+  // Sync per-vehicle acoustic sound profile & multiplayer vehicle identity whenever active vehicle changes
   useEffect(() => {
     const cfg = getVehicleConfigById(activeVehicleId);
     soundEngine.setVehicleSoundProfile(cfg.soundProfile);
+    void multiplayerClient.syncProfileWithLocalVehicle();
   }, [activeVehicleId]);
+
+  // Phase 17: Handle multiplayer room spawn, server anti-cheat reconciliation, teammate recovery & remote horn audio
+  const pendingSpawn = useMultiplayerStore((s) => s.pendingSpawn);
+  const pendingReconcile = useMultiplayerStore((s) => s.pendingReconcile);
+  const pendingRecovery = useMultiplayerStore((s) => s.pendingRecovery);
+  const lastRemoteHorn = useMultiplayerStore((s) => s.lastRemoteHorn);
+
+  useEffect(() => {
+    if (!pendingSpawn || !simRef.current || !readyRef.current) return;
+    simRef.current.deployToKeralaWorldXZ(pendingSpawn.worldX, pendingSpawn.worldZ, 0);
+    const origin = simRef.current.getWorldOrigin();
+    useGameStore.getState().setKeralaWorldOrigin(origin);
+    vehiclePosRef.current.copy(simRef.current.frameState.position);
+    multiplayerClient.sendWorldDeploy(
+      pendingSpawn.worldX,
+      simRef.current.frameState.position.y,
+      pendingSpawn.worldZ,
+      useGameStore.getState().keralaGeoTelemetry.districtId
+    );
+    useMultiplayerStore.getState().setPendingSpawn(null);
+  }, [pendingSpawn, vehiclePosRef]);
+
+  useEffect(() => {
+    if (!pendingReconcile || !simRef.current || !readyRef.current) return;
+    simRef.current.deployToKeralaWorldXZ(pendingReconcile.worldX, pendingReconcile.worldZ, 0);
+    const origin = simRef.current.getWorldOrigin();
+    useGameStore.getState().setKeralaWorldOrigin(origin);
+    vehiclePosRef.current.copy(simRef.current.frameState.position);
+    useMultiplayerStore.getState().setPendingReconcile(null);
+  }, [pendingReconcile, vehiclePosRef]);
+
+  useEffect(() => {
+    if (!pendingRecovery || !simRef.current || !readyRef.current) return;
+    simRef.current.recover(false);
+    simRef.current.repairOnly();
+    const globalPos = simRef.current.getContinuousWorldXZ();
+    multiplayerClient.sendWorldDeploy(
+      globalPos.x,
+      simRef.current.frameState.position.y,
+      globalPos.z,
+      useGameStore.getState().keralaGeoTelemetry.districtId
+    );
+    useMultiplayerStore.getState().setPendingRecovery(null);
+  }, [pendingRecovery]);
+
+  useEffect(() => {
+    if (!lastRemoteHorn || !simRef.current) return;
+    const globalPos = simRef.current.getContinuousWorldXZ();
+    const dist = Math.hypot(lastRemoteHorn.worldX - globalPos.x, lastRemoteHorn.worldZ - globalPos.z);
+    if (dist <= 180) {
+      soundEngine.setHorn(true, 'factory');
+      const timer = window.setTimeout(() => {
+        if (!useGameStore.getState().hornActive) {
+          soundEngine.setHorn(false, useGameStore.getState().customization.hornId);
+        }
+      }, 360);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [lastRemoteHorn]);
 
   const prevGearRef = useRef<number>(1);
 
@@ -212,6 +276,15 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
     if (recoverySignal > lastRecoveryRef.current) {
       lastRecoveryRef.current = recoverySignal;
       simRef.current?.recover(false);
+      if (simRef.current) {
+        const gp = simRef.current.getContinuousWorldXZ();
+        multiplayerClient.sendWorldDeploy(
+          gp.x,
+          simRef.current.frameState.position.y,
+          gp.z,
+          useGameStore.getState().keralaGeoTelemetry.districtId
+        );
+      }
     }
   }, [recoverySignal]);
 
@@ -219,6 +292,15 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
     if (hardResetSignal > lastHardResetRef.current) {
       lastHardResetRef.current = hardResetSignal;
       simRef.current?.recover(true);
+      if (simRef.current) {
+        const gp = simRef.current.getContinuousWorldXZ();
+        multiplayerClient.sendWorldDeploy(
+          gp.x,
+          simRef.current.frameState.position.y,
+          gp.z,
+          useGameStore.getState().keralaGeoTelemetry.districtId
+        );
+      }
     }
   }, [hardResetSignal]);
 
@@ -288,6 +370,12 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
       hasPrevPosRef.current = false;
       prevTrafficPosRef.current = null;
       vehiclePosRef.current.copy(simRef.current.frameState.position);
+      multiplayerClient.sendWorldDeploy(
+        keralaDeployCommand.worldX,
+        simRef.current.frameState.position.y,
+        keralaDeployCommand.worldZ,
+        useGameStore.getState().keralaGeoTelemetry.districtId
+      );
       window.dispatchEvent(new Event('mudlands:flush-save'));
     }
   }, [keralaDeployCommand, vehiclePosRef]);
@@ -1136,6 +1224,38 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
         if (state.nearbyToll) state.setNearbyToll(null);
         if (state.nearAtmZone) state.setNearAtmZone(false);
         if (state.serviceZoneHint !== 'none') state.setServiceZoneHint('none');
+      }
+
+      // Phase 17: Publish validated local vehicle pose, lights, indicators, horn & damage to multiplayer server
+      if (simRef.current && useMultiplayerStore.getState().currentRoom) {
+        const globalPos = simRef.current.getContinuousWorldXZ();
+        const comps = frame.telemetry.components;
+        const avgHealth =
+          (comps.engine + comps.radiator + comps.transmission + comps.body + comps.brakes) / 5;
+        const damagePct = Math.max(0, Math.min(100, Math.round(100 - avgHealth)));
+        multiplayerClient.sendVehicleState({
+          worldX: globalPos.x,
+          y: frame.position.y,
+          worldZ: globalPos.z,
+          qx: frame.quaternion.x,
+          qy: frame.quaternion.y,
+          qz: frame.quaternion.z,
+          qw: frame.quaternion.w,
+          vx: frame.linearVelocity.x,
+          vy: frame.linearVelocity.y,
+          vz: frame.linearVelocity.z,
+          speedKmh: frame.telemetry.speedKmh,
+          steering: frame.telemetry.steering,
+          throttle: frame.telemetry.throttle,
+          brake: frame.telemetry.brake,
+          gear: frame.telemetry.gear,
+          headlightsOn: state.headlightsOn,
+          highBeamOn: state.highBeamOn,
+          indicators: state.indicators,
+          hornActive: state.hornActive,
+          damagePct,
+          districtId: state.keralaGeoTelemetry.districtId,
+        });
       }
     }
   });

@@ -10,11 +10,14 @@ import {
   Route,
   Search,
   Truck,
+  Users,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import { useGameStore } from '../store/useGameStore';
+import { useMultiplayerStore } from '../store/useMultiplayerStore';
+import { multiplayerClient } from '../network/multiplayerClient';
 import { getVehicleConfigById } from '../physics/vehicleConfig';
 import {
   BIOME_VISUAL_CONFIGS,
@@ -40,6 +43,8 @@ import {
   MUD01_ORIGIN_LON,
   formatLatLon,
   haversineMeters,
+  keralaWorldXZToLatLon,
+  latLonToKeralaWorldXZ,
 } from '../world/kerala/projection';
 
 interface KeralaFullMapModalProps {
@@ -83,6 +88,11 @@ export function KeralaFullMapModal({
   const deployToKeralaLocation = useGameStore((s) => s.deployToKeralaLocation);
   const deployToMud01Hub = useGameStore((s) => s.deployToMud01Hub);
   const telemetry = useGameStore((s) => s.telemetry);
+
+  const mpAccount = useMultiplayerStore((s) => s.account);
+  const mpRemotePlayers = useMultiplayerStore((s) => s.remotePlayerMetas);
+  const mpActiveConvoy = useMultiplayerStore((s) => s.activeConvoy);
+  const [convoyRouteSentMsg, setConvoyRouteSentMsg] = useState<string | null>(null);
 
   const isVisible = mode === 'embedded' || activePanel === 'kerala_map';
 
@@ -425,6 +435,42 @@ export function KeralaFullMapModal({
       ctx.stroke();
     }
 
+    // 4B. Active Convoy Shared Route Polyline (Cyan)
+    if (
+      mpActiveConvoy?.sharedRoute &&
+      mpActiveConvoy.sharedRoute.polylineLatLon.length >= 2
+    ) {
+      const sr = mpActiveConvoy.sharedRoute;
+      ctx.save();
+      ctx.beginPath();
+      for (let i = 0; i < sr.polylineLatLon.length; i++) {
+        const [sx, sy] = toScreen(sr.polylineLatLon[i][0], sr.polylineLatLon[i][1]);
+        if (i === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      }
+      ctx.strokeStyle = '#090d12';
+      ctx.lineWidth = 5;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+      ctx.strokeStyle = '#22d3ee';
+      ctx.lineWidth = 2.6;
+      ctx.setLineDash([8, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const [sdx, sdy] = toScreen(sr.destLatLon[0], sr.destLatLon[1]);
+      ctx.fillStyle = '#22d3ee';
+      ctx.strokeStyle = '#090d12';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(sdx, sdy, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = '700 10px ui-monospace, SFMono-Regular, monospace';
+      ctx.fillStyle = '#67e8f9';
+      ctx.fillText(`CONVOY: ${sr.destLabel.slice(0, 22)}`, sdx + 8, sdy + 3);
+      ctx.restore();
+    }
+
     // 5. Real POIs & Towns (filtered cleanly by zoom level)
     if (showPois) {
       for (let i = 0; i < KERALA_POIS.length; i++) {
@@ -492,6 +538,28 @@ export function KeralaFullMapModal({
     ctx.fillStyle = '#fdba74';
     ctx.fillText('MUD-01 HUB', mx + 8, my + 3);
 
+    // 7B. Live Online Room & Convoy Players
+    const onlinePlayers = Object.values(mpRemotePlayers);
+    for (const rp of onlinePlayers) {
+      const geo = keralaWorldXZToLatLon(rp.worldX, rp.worldZ);
+      const [rx, ry] = toScreen(geo.lat, geo.lon);
+      if (rx < -24 || rx > width + 24 || ry < -24 || ry > height + 24) continue;
+      const isLeader = mpActiveConvoy?.leaderId === rp.playerId;
+      const isConvoy =
+        Boolean(mpActiveConvoy) &&
+        mpActiveConvoy?.members.some((m) => m.playerId === rp.playerId);
+      ctx.fillStyle = isLeader ? '#facc15' : isConvoy ? '#22d3ee' : '#34d399';
+      ctx.strokeStyle = '#090d12';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(rx, ry, isLeader ? 5.5 : 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = '700 10px ui-monospace, SFMono-Regular, monospace';
+      ctx.fillStyle = isLeader ? '#fde047' : isConvoy ? '#67e8f9' : '#6ee7b7';
+      ctx.fillText(rp.displayName.slice(0, 16), rx + 7, ry + 3);
+    }
+
     // 8. Live Player Vehicle Arrow
     const [px, py] = toScreen(keralaGeoTelemetry.lat, keralaGeoTelemetry.lon);
     ctx.save();
@@ -523,6 +591,8 @@ export function KeralaFullMapModal({
     keralaGeoTelemetry.lon,
     keralaGeoTelemetry.districtId,
     telemetry.headingDeg,
+    mpRemotePlayers,
+    mpActiveConvoy,
     getProjectors,
   ]);
 
@@ -1165,6 +1235,56 @@ export function KeralaFullMapModal({
                   >
                     DEPLOY AT ROUTE START &amp; DRIVE
                   </button>
+
+                  {mpActiveConvoy && mpAccount && mpActiveConvoy.leaderId === mpAccount.playerId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const pts = routeResult.polylineLatLon;
+                        const step = Math.max(1, Math.ceil(pts.length / 90));
+                        const sampled: [number, number][] = [];
+                        for (let i = 0; i < pts.length; i += step) {
+                          sampled.push([pts[i][0], pts[i][1]]);
+                        }
+                        const last = pts[pts.length - 1];
+                        if (last) sampled.push([last[0], last[1]]);
+                        const destXZ = latLonToKeralaWorldXZ(
+                          routeResult.destLatLon[0],
+                          routeResult.destLatLon[1]
+                        );
+                        const destDist = KERALA_DISTRICTS.find((d) => d.id === destKey);
+                        const destLabel =
+                          destKey === 'mud01'
+                            ? 'MUD-01 Village Valley Hub'
+                            : destDist
+                              ? `${destDist.hqName} (${destDist.name})`
+                              : routeResult.districtsCrossed[routeResult.districtsCrossed.length - 1] ||
+                                'Convoy Destination';
+                        multiplayerClient.setConvoySharedRoute({
+                          destLabel,
+                          originLatLon: [routeResult.originLatLon[0], routeResult.originLatLon[1]],
+                          destLatLon: [routeResult.destLatLon[0], routeResult.destLatLon[1]],
+                          destWorldXZ: [destXZ.x, destXZ.z],
+                          polylineLatLon: sampled,
+                          totalDistanceKm: routeResult.totalDistanceKm,
+                          estimatedMinutes: routeResult.estimatedMinutes,
+                          highwaysUsed: routeResult.highwaysUsed.slice(0, 8),
+                        });
+                        setConvoyRouteSentMsg(`Shared route to ${destLabel} with convoy!`);
+                        window.setTimeout(() => setConvoyRouteSentMsg(null), 3200);
+                      }}
+                      className="w-full py-2 bg-cyan-500 hover:bg-cyan-400 text-zinc-950 font-display text-xs font-bold tracking-[0.1em] uppercase flex items-center justify-center gap-1.5"
+                    >
+                      <Users className="w-3.5 h-3.5" />
+                      <span>SEND ROUTE TO CONVOY ({mpActiveConvoy.members.length})</span>
+                    </button>
+                  )}
+
+                  {convoyRouteSentMsg && (
+                    <div className="text-[11px] font-mono text-cyan-300 bg-cyan-500/12 border border-cyan-500/35 px-2.5 py-1.5">
+                      {convoyRouteSentMsg}
+                    </div>
+                  )}
 
                   {routeResult.turns.length > 0 && (
                     <div className="pt-2 border-t border-white/10 space-y-1 max-h-48 overflow-y-auto">

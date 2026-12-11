@@ -12,6 +12,7 @@ import { BillboardAdSystem } from './BillboardAdSystem';
 import { KeralaLivingWorldNpcs } from './KeralaLivingWorldNpcs';
 import { KeralaWorldStreamer } from './KeralaWorldStreamer';
 import { GameSimulationLoop } from './GameSimulationLoop';
+import { RemotePlayersLayer } from './RemotePlayersLayer';
 
 /**
  * Isolated full-viewport React Three Fiber 3D WebGL Canvas for MUDLANDS.
@@ -100,6 +101,7 @@ export function MudlandsCanvas() {
           </>
         )}
         <KeralaWorldStreamer vehiclePosRef={vehiclePosRef} />
+        <RemotePlayersLayer vehiclePosRef={vehiclePosRef} />
         <GameSimulationLoop propsLayout={propsLayout} vehiclePosRef={vehiclePosRef} />
       </Canvas>
     </div>

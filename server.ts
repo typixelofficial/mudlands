@@ -21,6 +21,7 @@ import {
   DEFAULT_ECONOMY_CONFIG,
   sanitizeEconomyConfig,
 } from './src/economy/economyConfig';
+import { MudlandsMultiplayerEngine } from './server/multiplayerEngine';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1637,6 +1638,14 @@ async function startServer() {
     }
   });
 
+  // -------- PHASE 17: REAL ONLINE MULTIPLAYER & CONVOY ENGINE (/api/mp/* + /ws/multiplayer) --------
+  const mpEngine = new MudlandsMultiplayerEngine({
+    dataDir: DATA_DIR,
+    sessionSecret: SESSION_SECRET,
+    requireAdmin,
+  });
+  mpEngine.mountRoutes(app, requireAdmin);
+
   // -------- 3D VEHICLE GLB/GLTF MODELS (EXPLICIT BINARY SERVING + 404 GUARD) --------
   const publicModelsDir = path.resolve(__dirname, 'public', 'models');
   const distModelsDir = path.resolve(__dirname, 'dist', 'models');
@@ -1732,6 +1741,10 @@ async function startServer() {
   httpServer.on('upgrade', (req, socket, head) => {
     try {
       const parsed = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+      if (parsed.pathname === '/ws/multiplayer') {
+        mpEngine.handleUpgrade(req, socket, head);
+        return;
+      }
       if (parsed.pathname !== '/ws/controller') {
         return; // Let non-controller upgrades pass through untouched
       }

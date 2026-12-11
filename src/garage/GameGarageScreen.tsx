@@ -44,6 +44,7 @@ import { loadPlayerState, savePlayerState } from '../storage/indexedDb';
 import { PHASE14_MISSIONS } from '../world/missions';
 import { MUD01_LANDMARKS } from '../world/regions';
 import { KeralaFullMapModal } from '../ui/KeralaFullMapModal';
+import { MultiplayerHubModal } from '../ui/MultiplayerHubModal';
 import { soundEngine } from '../audio/soundEngine';
 import {
   vehicleAssetLoader,
@@ -53,7 +54,7 @@ import { getVehicleAssetEntry } from '../assets/vehicleAssetManifest';
 import type { GraphicsQuality } from '../types/game';
 import type { VehiclePartBuild } from '../types/platform';
 
-export type GarageTopTab = 'garage' | 'customize' | 'map' | 'career' | 'settings';
+export type GarageTopTab = 'garage' | 'customize' | 'map' | 'online' | 'career' | 'settings';
 
 export type PlayLaunchIntent =
   | { mode: 'free_drive' }
@@ -342,7 +343,8 @@ export function GameGarageScreen({
   };
 
   const isWorkshopOpen = activeTab === 'customize';
-  const showOverlayModal = activeTab === 'map' || activeTab === 'career' || activeTab === 'settings';
+  const showOverlayModal =
+    activeTab === 'map' || activeTab === 'online' || activeTab === 'career' || activeTab === 'settings';
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#090b0f] text-zinc-100 select-none">
@@ -388,6 +390,7 @@ export function GameGarageScreen({
                 ['garage', 'Garage'],
                 ['customize', 'Customize'],
                 ['map', 'Map'],
+                ['online', 'Online'],
                 ['career', 'Career'],
                 ['settings', 'Settings'],
               ] as Array<[GarageTopTab, string]>
@@ -1188,6 +1191,21 @@ export function GameGarageScreen({
                 })}
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ONLINE MULTIPLAYER VIEW (Real Networked Rooms, Convoys, Co-op & Friends) */}
+      {activeTab === 'online' && (
+        <div className="fixed inset-0 top-16 z-25 bg-[#090b0f]/96 overflow-hidden p-3 sm:p-5">
+          <div className="h-full max-w-6xl mx-auto">
+            <MultiplayerHubModal
+              mode="embedded"
+              onEnterOnlineWorld={() => {
+                persistCurrentState();
+                onLaunchPlay({ mode: 'free_drive' });
+              }}
+            />
           </div>
         </div>
       )}

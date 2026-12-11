@@ -13,6 +13,8 @@ import { InGamePhoneModal } from './ui/InGamePhoneModal';
 import { MissionsAndCareerModal } from './ui/MissionsAndCareerModal';
 import { KeralaFullMapModal } from './ui/KeralaFullMapModal';
 import { VehicleInfotainmentModal } from './ui/VehicleInfotainmentModal';
+import { MultiplayerHubModal } from './ui/MultiplayerHubModal';
+import { MultiplayerOverlayHUD } from './ui/MultiplayerOverlayHUD';
 import { OfficialWebsite } from './website/OfficialWebsite';
 import { LegalPages } from './website/LegalPages';
 import { AdminDashboard } from './website/AdminDashboard';
@@ -341,6 +343,9 @@ function MudlandsGameShell({
         case 'KeyK':
           store.togglePanel('kerala_map');
           break;
+        case 'KeyN':
+          store.togglePanel('multiplayer');
+          break;
         case 'Enter':
           if (store.nearbyToll && !store.nearbyToll.barrierOpen) {
             store.openDriverPhone('qr_scanner');
@@ -452,6 +457,8 @@ function MudlandsGameShell({
       <InGamePhoneModal />
       <MissionsAndCareerModal />
       <KeralaFullMapModal mode="modal" />
+      <MultiplayerHubModal mode="modal" />
+      <MultiplayerOverlayHUD />
       <VehicleInfotainmentModal />
       <PauseAndSettingsModal
         onNavigateHome={() => {

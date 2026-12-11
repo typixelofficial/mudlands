@@ -20,7 +20,9 @@ import {
   ShieldAlert,
   Trash2,
   Upload,
+  Users,
 } from 'lucide-react';
+import { AdminMultiplayerPanel } from './AdminMultiplayerPanel';
 import type {
   AnalyticsSummary,
   BillboardAdRecord,
@@ -51,7 +53,15 @@ interface AdminDashboardProps {
   onNavigate: (path: string) => void;
 }
 
-type AdminTab = 'releases' | 'ads' | 'economy' | 'kerala_map' | 'website' | 'monetization' | 'analytics';
+type AdminTab =
+  | 'releases'
+  | 'ads'
+  | 'economy'
+  | 'kerala_map'
+  | 'multiplayer'
+  | 'website'
+  | 'monetization'
+  | 'analytics';
 
 interface KeralaAdminOverviewResponse {
   manifest: KeralaDataManifest | null;
@@ -750,6 +760,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
               { id: 'ads', label: `Road Advertising (${billboardAds.length})`, icon: Megaphone },
               { id: 'economy', label: 'Economy Balancing', icon: IndianRupee },
               { id: 'kerala_map', label: 'Kerala Map (14 Districts)', icon: MapIcon },
+              { id: 'multiplayer', label: 'Multiplayer & Convoys', icon: Users },
               { id: 'website', label: 'Website & Creator', icon: Globe },
               { id: 'monetization', label: 'Monetization & Billing', icon: CreditCard },
               { id: 'analytics', label: 'Anonymous Analytics', icon: BarChart3 },
@@ -2013,6 +2024,11 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
               </div>
             </div>
           </div>
+        )}
+
+        {/* TAB 8: ONLINE MULTIPLAYER & CONVOY OPERATIONS */}
+        {tab === 'multiplayer' && token && (
+          <AdminMultiplayerPanel token={token} onStatusMessage={setStatusMessage} />
         )}
       </div>
     </div>
