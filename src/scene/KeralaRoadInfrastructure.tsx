@@ -1,5 +1,6 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
+import { useFrame } from '@react-three/fiber';
 import {
   ATM_LOCATION,
   NH66_HIGHWAY_PATH,
@@ -7,8 +8,14 @@ import {
   VILLAGE_MARKET_ROAD_PATH,
 } from '../world/roadNetwork';
 import { getTerrainHeight } from '../world/terrain';
+import { createAsphaltPBRDetailMaps } from '../world/textures';
+import { weatherRuntime } from '../world/weatherSystem';
 import { useGameStore } from '../store/useGameStore';
 import { getMissionById } from '../world/missions';
+
+const _dryRoadTint = new THREE.Color('#ffffff');
+const _wetRoadTint = new THREE.Color('#7c828a');
+const _tmpRoadTint = new THREE.Color();
 
 function createSignCanvasTexture(
   bg: string,
@@ -157,35 +164,88 @@ function createHighwaySurfaceTexture(fourLane: boolean): THREE.CanvasTexture {
 export function KeralaRoadInfrastructure() {
   const activeMission = useGameStore((s) => s.career.activeMission);
   const missionDef = activeMission ? getMissionById(activeMission.missionId) : null;
+  const nhMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const shMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const marketMatRef = useRef<THREE.MeshStandardMaterial>(null);
 
-  const { nhGeo, shGeo, marketGeo, fourLaneTex, twoLaneTex, nhGantryTex, atmSignTex, marketSignTex } =
-    useMemo(() => {
-      return {
-        nhGeo: buildRoadRibbonGeometry(NH66_HIGHWAY_PATH, 6.8, 0.08, 4),
-        shGeo: buildRoadRibbonGeometry(SH17_STATE_HIGHWAY_PATH, 4.4, 0.075, 4),
-        marketGeo: buildRoadRibbonGeometry(VILLAGE_MARKET_ROAD_PATH, 3.8, 0.075, 4),
-        fourLaneTex: createHighwaySurfaceTexture(true),
-        twoLaneTex: createHighwaySurfaceTexture(false),
-        nhGantryTex: createSignCanvasTexture(
-          '#065f46',
-          '#ecfdf5',
-          'NH-66 MALABAR HIGHWAY',
-          'WEST TOLL ←  ·  SH-17 KAVU  ·  → EAST TOLL'
-        ),
-        atmSignTex: createSignCanvasTexture(
-          '#1e3a8a',
-          '#93c5fd',
-          'KERALA GRAMEEN ATM',
-          '24×7 DRIVER CASH ADVANCE · ₹1,500'
-        ),
-        marketSignTex: createSignCanvasTexture(
-          '#7c2d12',
-          '#fdba74',
-          'KAVU ANGADI MARKET',
-          'CARGO & VILLAGE SUPPLIES DEPOT'
-        ),
-      };
-    }, []);
+  const {
+    nhGeo,
+    shGeo,
+    marketGeo,
+    fourLaneTex,
+    twoLaneTex,
+    asphaltDetail,
+    nhGantryTex,
+    atmSignTex,
+    marketSignTex,
+  } = useMemo(() => {
+    return {
+      nhGeo: buildRoadRibbonGeometry(NH66_HIGHWAY_PATH, 6.8, 0.08, 4),
+      shGeo: buildRoadRibbonGeometry(SH17_STATE_HIGHWAY_PATH, 4.4, 0.075, 4),
+      marketGeo: buildRoadRibbonGeometry(VILLAGE_MARKET_ROAD_PATH, 3.8, 0.075, 4),
+      fourLaneTex: createHighwaySurfaceTexture(true),
+      twoLaneTex: createHighwaySurfaceTexture(false),
+      asphaltDetail: createAsphaltPBRDetailMaps(8),
+      nhGantryTex: createSignCanvasTexture(
+        '#065f46',
+        '#ecfdf5',
+        'NH-66 MALABAR HIGHWAY',
+        'WEST TOLL ←  ·  SH-17 KAVU  ·  → EAST TOLL'
+      ),
+      atmSignTex: createSignCanvasTexture(
+        '#1e3a8a',
+        '#93c5fd',
+        'KERALA GRAMEEN ATM',
+        '24×7 DRIVER CASH ADVANCE · ₹1,500'
+      ),
+      marketSignTex: createSignCanvasTexture(
+        '#7c2d12',
+        '#fdba74',
+        'KAVU ANGADI MARKET',
+        'CARGO & VILLAGE SUPPLIES DEPOT'
+      ),
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      nhGeo.dispose();
+      shGeo.dispose();
+      marketGeo.dispose();
+      fourLaneTex.dispose();
+      twoLaneTex.dispose();
+      asphaltDetail.normalMap.dispose();
+      asphaltDetail.roughnessMap.dispose();
+      nhGantryTex.dispose();
+      atmSignTex.dispose();
+      marketSignTex.dispose();
+    };
+  }, [
+    nhGeo,
+    shGeo,
+    marketGeo,
+    fourLaneTex,
+    twoLaneTex,
+    asphaltDetail,
+    nhGantryTex,
+    atmSignTex,
+    marketSignTex,
+  ]);
+
+  useFrame(() => {
+    const wet = weatherRuntime.wetness;
+    _tmpRoadTint.copy(_dryRoadTint).lerp(_wetRoadTint, wet * 0.72);
+    const roadRough = THREE.MathUtils.lerp(0.84, 0.16, wet);
+    const roadMetal = THREE.MathUtils.lerp(0.04, 0.24, wet);
+    const envScale = 0.75 + wet * 1.45;
+    for (const mat of [nhMatRef.current, shMatRef.current, marketMatRef.current]) {
+      if (!mat) continue;
+      mat.roughness = roadRough;
+      mat.metalness = roadMetal;
+      mat.envMapIntensity = envScale;
+      mat.color.copy(_tmpRoadTint);
+    }
+  });
 
   // Median barrier segments along NH-66 avoiding intersections (-64, 0, 126) & toll plazas (-112, 84)
   const medianSegments = useMemo(() => {
@@ -226,19 +286,49 @@ export function KeralaRoadInfrastructure() {
 
   return (
     <group name="Kerala-Road-Infrastructure">
-      {/* NH-66 4-Lane National Highway Ribbon */}
+      {/* NH-66 4-Lane National Highway Ribbon (Wet-Reactive PBR Asphalt) */}
       <mesh geometry={nhGeo} receiveShadow>
-        <meshStandardMaterial map={fourLaneTex} roughness={0.82} metalness={0.05} polygonOffset polygonOffsetFactor={-1} />
+        <meshStandardMaterial
+          ref={nhMatRef}
+          map={fourLaneTex}
+          normalMap={asphaltDetail.normalMap}
+          normalScale={new THREE.Vector2(0.85, 0.85)}
+          roughnessMap={asphaltDetail.roughnessMap}
+          roughness={0.82}
+          metalness={0.05}
+          polygonOffset
+          polygonOffsetFactor={-1}
+        />
       </mesh>
 
       {/* SH-17 State Highway Connector */}
       <mesh geometry={shGeo} receiveShadow>
-        <meshStandardMaterial map={twoLaneTex} roughness={0.85} metalness={0.04} polygonOffset polygonOffsetFactor={-1} />
+        <meshStandardMaterial
+          ref={shMatRef}
+          map={twoLaneTex}
+          normalMap={asphaltDetail.normalMap}
+          normalScale={new THREE.Vector2(0.85, 0.85)}
+          roughnessMap={asphaltDetail.roughnessMap}
+          roughness={0.85}
+          metalness={0.04}
+          polygonOffset
+          polygonOffsetFactor={-1}
+        />
       </mesh>
 
       {/* Kavu Angadi Market Road */}
       <mesh geometry={marketGeo} receiveShadow>
-        <meshStandardMaterial map={twoLaneTex} roughness={0.86} metalness={0.04} polygonOffset polygonOffsetFactor={-1} />
+        <meshStandardMaterial
+          ref={marketMatRef}
+          map={twoLaneTex}
+          normalMap={asphaltDetail.normalMap}
+          normalScale={new THREE.Vector2(0.85, 0.85)}
+          roughnessMap={asphaltDetail.roughnessMap}
+          roughness={0.86}
+          metalness={0.04}
+          polygonOffset
+          polygonOffsetFactor={-1}
+        />
       </mesh>
 
       {/* NH-66 Concrete Central Median Barriers with Reflective Studs */}

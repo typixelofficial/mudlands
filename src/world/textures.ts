@@ -363,3 +363,416 @@ export function createContactShadowTexture(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
+
+/**
+ * Converts a 2D grayscale height canvas into a proper tangent-space PBR normal map
+ * using a Sobel kernel (linear NoColorSpace, seamless RepeatWrapping).
+ */
+export function createNormalMapFromHeightCanvas(
+  heightCanvas: HTMLCanvasElement,
+  strength = 2.6,
+  repeatX = 1,
+  repeatY = 1,
+  anisotropy = 8
+): THREE.DataTexture {
+  const w = heightCanvas.width;
+  const h = heightCanvas.height;
+  const ctx = heightCanvas.getContext('2d')!;
+  const src = ctx.getImageData(0, 0, w, h).data;
+  const out = new Uint8Array(w * h * 4);
+
+  const sample = (x: number, y: number): number => {
+    const wx = ((x % w) + w) % w;
+    const wy = ((y % h) + h) % h;
+    return src[(wy * w + wx) * 4] / 255;
+  };
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const tl = sample(x - 1, y - 1);
+      const t = sample(x, y - 1);
+      const tr = sample(x + 1, y - 1);
+      const l = sample(x - 1, y);
+      const r = sample(x + 1, y);
+      const bl = sample(x - 1, y + 1);
+      const b = sample(x, y + 1);
+      const br = sample(x + 1, y + 1);
+
+      const dX = tr + 2 * r + br - (tl + 2 * l + bl);
+      const dY = bl + 2 * b + br - (tl + 2 * t + tr);
+
+      let nx = -dX * strength;
+      let ny = -dY * strength;
+      let nz = 1.0;
+      const invLen = 1 / Math.hypot(nx, ny, nz);
+      nx *= invLen;
+      ny *= invLen;
+      nz *= invLen;
+
+      const idx = (y * w + x) * 4;
+      out[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+      out[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      out[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      out[idx + 3] = 255;
+    }
+  }
+
+  const tex = new THREE.DataTexture(out, w, h, THREE.RGBAFormat);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = anisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * High-detail PBR terrain texture set (albedo micro-grain, tangent normal map,
+ * roughness map with wet-capable micro-puddles, and crevice AO map).
+ */
+export function createTerrainPBRTextures(repeat = 48, anisotropy = 8): {
+  albedoNoise: THREE.CanvasTexture;
+  normalMap: THREE.DataTexture;
+  roughnessMap: THREE.CanvasTexture;
+  aoMap: THREE.CanvasTexture;
+} {
+  const size = 256;
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = size;
+  colorCanvas.height = size;
+  const cCtx = colorCanvas.getContext('2d')!;
+
+  const heightCanvas = document.createElement('canvas');
+  heightCanvas.width = size;
+  heightCanvas.height = size;
+  const hCtx = heightCanvas.getContext('2d')!;
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rCtx = roughCanvas.getContext('2d')!;
+
+  const aoCanvas = document.createElement('canvas');
+  aoCanvas.width = size;
+  aoCanvas.height = size;
+  const aCtx = aoCanvas.getContext('2d')!;
+
+  cCtx.fillStyle = '#dcdcdc';
+  cCtx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#808080';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#d4d4d4';
+  rCtx.fillRect(0, 0, size, size);
+  aCtx.fillStyle = '#ededed';
+  aCtx.fillRect(0, 0, size, size);
+
+  // Mud ruts & organic soil depressions (crevices are darker AO and glossier when wet)
+  for (let i = 0; i < 240; i++) {
+    const px = Math.abs((Math.sin(i * 19.31 + 2.1) * 43758.5453) % 1) * size;
+    const py = Math.abs((Math.sin(i * 63.77 + 4.7) * 19341.231) % 1) * size;
+    const r = 5 + (i % 13);
+    const isHollow = i % 3 === 0;
+
+    const shade = isHollow ? 184 + (i % 24) : 212 + (i % 34);
+    cCtx.fillStyle = `rgba(${shade},${shade},${shade},0.22)`;
+    cCtx.beginPath();
+    cCtx.arc(px, py, r, 0, Math.PI * 2);
+    cCtx.fill();
+
+    const hShade = isHollow ? 64 + (i % 32) : 148 + (i % 48);
+    hCtx.fillStyle = `rgba(${hShade},${hShade},${hShade},0.28)`;
+    hCtx.beginPath();
+    hCtx.arc(px, py, r, 0, Math.PI * 2);
+    hCtx.fill();
+
+    // Hollows collect moisture -> lower roughness
+    const rShade = isHollow ? 118 + (i % 34) : 210 + (i % 36);
+    rCtx.fillStyle = `rgba(${rShade},${rShade},${rShade},0.34)`;
+    rCtx.beginPath();
+    rCtx.arc(px, py, r, 0, Math.PI * 2);
+    rCtx.fill();
+
+    if (isHollow) {
+      aCtx.fillStyle = 'rgba(135,135,135,0.22)';
+      aCtx.beginPath();
+      aCtx.arc(px, py, r * 0.85, 0, Math.PI * 2);
+      aCtx.fill();
+    }
+  }
+
+  // Fine laterite pebbles, clods & grit
+  for (let i = 0; i < 5600; i++) {
+    const px = Math.abs((Math.sin(i * 12.9898) * 43758.5453) % 1) * size;
+    const py = Math.abs((Math.sin(i * 78.233) * 19341.231) % 1) * size;
+    const w = 1 + (i % 3) * 0.7;
+    const shade = 186 + ((i * 37) % 66);
+    cCtx.fillStyle = `rgb(${shade},${shade},${shade})`;
+    cCtx.fillRect(px, py, w, w);
+
+    const hShade = 70 + ((i * 53) % 150);
+    hCtx.fillStyle = `rgb(${hShade},${hShade},${hShade})`;
+    hCtx.fillRect(px, py, w + 0.4, w + 0.4);
+  }
+
+  const albedoNoise = new THREE.CanvasTexture(colorCanvas);
+  albedoNoise.colorSpace = THREE.SRGBColorSpace;
+  albedoNoise.wrapS = THREE.RepeatWrapping;
+  albedoNoise.wrapT = THREE.RepeatWrapping;
+  albedoNoise.repeat.set(repeat, repeat);
+  albedoNoise.anisotropy = anisotropy;
+
+  const normalMap = createNormalMapFromHeightCanvas(heightCanvas, 2.8, repeat, repeat, anisotropy);
+
+  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+  roughnessMap.colorSpace = THREE.NoColorSpace;
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.repeat.set(repeat, repeat);
+  roughnessMap.anisotropy = anisotropy;
+
+  const aoMap = new THREE.CanvasTexture(aoCanvas);
+  aoMap.colorSpace = THREE.NoColorSpace;
+  aoMap.wrapS = THREE.RepeatWrapping;
+  aoMap.wrapT = THREE.RepeatWrapping;
+  aoMap.repeat.set(repeat, repeat);
+  aoMap.anisotropy = anisotropy;
+
+  return { albedoNoise, normalMap, roughnessMap, aoMap };
+}
+
+/**
+ * Procedural PBR asphalt aggregate normal + wetness-ready roughness map.
+ * Wheel tracks are slightly smoother so wet tarmac produces realistic specular ribbons.
+ */
+export function createAsphaltPBRDetailMaps(anisotropy = 8): {
+  normalMap: THREE.DataTexture;
+  roughnessMap: THREE.CanvasTexture;
+} {
+  const size = 256;
+  const hCanvas = document.createElement('canvas');
+  hCanvas.width = size;
+  hCanvas.height = size;
+  const hCtx = hCanvas.getContext('2d')!;
+
+  const rCanvas = document.createElement('canvas');
+  rCanvas.width = size;
+  rCanvas.height = size;
+  const rCtx = rCanvas.getContext('2d')!;
+
+  hCtx.fillStyle = '#808080';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#d8d8d8';
+  rCtx.fillRect(0, 0, size, size);
+
+  // Subtle longitudinal tyre-polish strips (smoother specular reflection in rain!)
+  const grad = rCtx.createLinearGradient(0, 0, size, 0);
+  grad.addColorStop(0.0, 'rgba(220,220,220,0.45)');
+  grad.addColorStop(0.24, 'rgba(130,130,130,0.55)');
+  grad.addColorStop(0.36, 'rgba(135,135,135,0.55)');
+  grad.addColorStop(0.5, 'rgba(215,215,215,0.4)');
+  grad.addColorStop(0.66, 'rgba(135,135,135,0.55)');
+  grad.addColorStop(0.78, 'rgba(130,130,130,0.55)');
+  grad.addColorStop(1.0, 'rgba(220,220,220,0.45)');
+  rCtx.fillStyle = grad;
+  rCtx.fillRect(0, 0, size, size);
+
+  // Patchy water-film micro-puddles & tar cracks
+  for (let i = 0; i < 64; i++) {
+    const px = Math.abs((Math.sin(i * 31.7) * 43758.5) % 1) * size;
+    const py = Math.abs((Math.cos(i * 71.3) * 19341.2) % 1) * size;
+    const rx = 8 + (i % 18);
+    const ry = 14 + ((i * 7) % 28);
+    rCtx.fillStyle = 'rgba(72,72,72,0.34)';
+    rCtx.beginPath();
+    rCtx.ellipse(px, py, rx, ry, 0, 0, Math.PI * 2);
+    rCtx.fill();
+  }
+
+  // Fine mineral asphalt grit
+  for (let i = 0; i < 6500; i++) {
+    const x = Math.abs((Math.sin(i * 19.3) * 43758.5453) % 1) * size;
+    const y = Math.abs((Math.cos(i * 47.1) * 19341.231) % 1) * size;
+    const v = 76 + ((i * 41) % 116);
+    hCtx.fillStyle = `rgb(${v},${v},${v})`;
+    hCtx.fillRect(x, y, 2, 2);
+  }
+
+  const normalMap = createNormalMapFromHeightCanvas(hCanvas, 2.0, 1, 1, anisotropy);
+  const roughnessMap = new THREE.CanvasTexture(rCanvas);
+  roughnessMap.colorSpace = THREE.NoColorSpace;
+  roughnessMap.wrapS = THREE.ClampToEdgeWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.anisotropy = anisotropy;
+
+  return { normalMap, roughnessMap };
+}
+
+/**
+ * Authentic mossy Kerala red laterite stone block wall texture (albedo + normal + roughness)
+ * inspired by traditional rural Kerala village compound walls.
+ */
+export function createLateriteWallTextures(anisotropy = 6): {
+  map: THREE.CanvasTexture;
+  normalMap: THREE.DataTexture;
+  roughnessMap: THREE.CanvasTexture;
+} {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+
+  const h = document.createElement('canvas');
+  h.width = size;
+  h.height = size;
+  const hCtx = h.getContext('2d')!;
+
+  const r = document.createElement('canvas');
+  r.width = size;
+  r.height = size;
+  const rCtx = r.getContext('2d')!;
+
+  // Dark weathered mortar base
+  ctx.fillStyle = '#3b2c22';
+  ctx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#282828';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#ececec';
+  rCtx.fillRect(0, 0, size, size);
+
+  const rows = 5;
+  const cols = 4;
+  const rowH = size / rows;
+  const colW = size / cols;
+
+  for (let row = 0; row < rows; row++) {
+    const offset = (row % 2) * (colW * 0.5);
+    for (let col = -1; col <= cols; col++) {
+      const bx = col * colW + offset;
+      const by = row * rowH;
+      const hash = Math.abs(Math.sin((row * 17 + col * 31) * 12.9898) * 43758.5453) % 1;
+      const red = Math.round(108 + hash * 44);
+      const green = Math.round(58 + hash * 28);
+      const blue = Math.round(38 + hash * 18);
+
+      ctx.fillStyle = `rgb(${red},${green},${blue})`;
+      ctx.fillRect(bx + 3, by + 3, colW - 6, rowH - 6);
+
+      const hv = Math.round(155 + hash * 65);
+      hCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
+      hCtx.fillRect(bx + 3, by + 3, colW - 6, rowH - 6);
+
+      // Damp monsoon moss patches on upper and lower stone faces
+      if (hash > 0.42 || row === 0) {
+        ctx.fillStyle = row === 0 ? 'rgba(46, 78, 34, 0.52)' : 'rgba(54, 82, 38, 0.34)';
+        ctx.fillRect(bx + 3, by + 3, colW - 6, rowH * (row === 0 ? 0.5 : 0.34));
+        rCtx.fillStyle = '#b4b4b4';
+        rCtx.fillRect(bx + 3, by + 3, colW - 6, rowH * 0.4);
+      }
+
+      // Laterite stone porous pits
+      for (let p = 0; p < 18; p++) {
+        const px = bx + 5 + ((Math.sin(p * 13 + row * 7 + col) * 0.5 + 0.5) * (colW - 10));
+        const py = by + 5 + ((Math.cos(p * 29 + col * 5) * 0.5 + 0.5) * (rowH - 10));
+        ctx.fillStyle = 'rgba(24,14,10,0.34)';
+        ctx.fillRect(px, py, 3, 2);
+        hCtx.fillStyle = '#404040';
+        hCtx.fillRect(px, py, 3, 2);
+      }
+    }
+  }
+
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(3, 1);
+  map.anisotropy = anisotropy;
+
+  const normalMap = createNormalMapFromHeightCanvas(h, 3.2, 3, 1, anisotropy);
+
+  const roughnessMap = new THREE.CanvasTexture(r);
+  roughnessMap.colorSpace = THREE.NoColorSpace;
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.repeat.set(3, 1);
+  roughnessMap.anisotropy = anisotropy;
+
+  return { map, normalMap, roughnessMap };
+}
+
+/**
+ * Animated scrolling water ripple normal map for streams, puddles, and waterfalls.
+ */
+export function createWaterRippleNormalMap(repeatX = 6, repeatY = 6): THREE.DataTexture {
+  const size = 128;
+  const hCanvas = document.createElement('canvas');
+  hCanvas.width = size;
+  hCanvas.height = size;
+  const ctx = hCanvas.getContext('2d')!;
+  const img = ctx.createImageData(size, size);
+  const d = img.data;
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = (x / size) * Math.PI * 2;
+      const v = (y / size) * Math.PI * 2;
+      const wave =
+        Math.sin(u * 2 + v) * 0.32 +
+        Math.cos(v * 3 - u * 2) * 0.28 +
+        Math.sin((u + v) * 4) * 0.2 +
+        Math.cos((u * 3 - v * 2) * 2) * 0.14;
+      const val = Math.max(0, Math.min(255, Math.round((wave * 0.5 + 0.5) * 255)));
+      const idx = (y * size + x) * 4;
+      d[idx] = val;
+      d[idx + 1] = val;
+      d[idx + 2] = val;
+      d[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return createNormalMapFromHeightCanvas(hCanvas, 1.8, repeatX, repeatY, 4);
+}
+
+/**
+ * Soft radial wispy mist / cloud plume alpha texture for Western Ghats mountain fog
+ * and waterfall spray (zero hard edges).
+ */
+export function createMistPlumeTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  // Layered soft overlapping puffs for organic wispy mist
+  const puffs = [
+    [0.5, 0.52, 0.44, 0.38],
+    [0.32, 0.55, 0.32, 0.34],
+    [0.68, 0.54, 0.34, 0.32],
+    [0.44, 0.42, 0.28, 0.28],
+    [0.58, 0.46, 0.26, 0.26],
+  ];
+  for (const [cx, cy, rad, alpha] of puffs) {
+    const g = ctx.createRadialGradient(
+      cx * size,
+      cy * size,
+      rad * size * 0.08,
+      cx * size,
+      cy * size,
+      rad * size
+    );
+    g.addColorStop(0, `rgba(255, 255, 255, ${alpha})`);
+    g.addColorStop(0.55, `rgba(240, 248, 255, ${alpha * 0.45})`);
+    g.addColorStop(1, 'rgba(230, 242, 255, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+

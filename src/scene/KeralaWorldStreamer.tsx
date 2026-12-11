@@ -14,6 +14,10 @@ import {
 } from '../world/kerala/keralaGeoIndex';
 import { KERALA_CHUNK_SIZE_M } from '../world/kerala/projection';
 import type { KeralaBiomeProfile } from '../world/kerala/dataManifest';
+import type { GraphicsQuality } from '../types/game';
+import { getGraphicsPreset } from './graphicsConfig';
+import { weatherRuntime } from '../world/weatherSystem';
+import { createAsphaltPBRDetailMaps, createTerrainPBRTextures } from '../world/textures';
 
 interface KeralaWorldStreamerProps {
   vehiclePosRef: React.MutableRefObject<THREE.Vector3>;
@@ -131,9 +135,10 @@ function buildKeralaChunkData(params: {
   originZ: number;
   elevationBaseOffsetM: number;
   roadGraph: KeralaRoadGraph | null;
-  quality: 'low' | 'medium' | 'high';
+  quality: GraphicsQuality;
 }): StreamedChunkData {
   const { tx, tz, lod, originX, originZ, elevationBaseOffsetM, roadGraph, quality } = params;
+  const preset = getGraphicsPreset(quality);
   const size = KERALA_CHUNK_SIZE_M;
   const minWx = tx * size;
   const minWz = tz * size;
@@ -142,7 +147,7 @@ function buildKeralaChunkData(params: {
   const district = findKeralaDistrictAtWorldXZ(centerWx, centerWz);
   const biomeCfg = BIOME_VISUAL_CONFIGS[district.biomeProfile];
 
-  const segs = lod === 'high' ? (quality === 'low' ? 16 : 24) : 10;
+  const segs = lod === 'high' ? (quality === 'very_low' || quality === 'low' ? 16 : 24) : 10;
   const terrainGeo = new THREE.PlaneGeometry(size, size, segs, segs);
   terrainGeo.rotateX(-Math.PI / 2);
 
@@ -237,7 +242,7 @@ function buildKeralaChunkData(params: {
 
   if (lod === 'high') {
     const rng = seededRand(((tx * 73856093) ^ (tz * 19349663)) >>> 0);
-    const propBudget = quality === 'low' ? 18 : quality === 'medium' ? 32 : 46;
+    const propBudget = preset.streamerPropBudget;
     const dummy = new THREE.Object3D();
 
     const treeCount = Math.round(propBudget * biomeCfg.treeDensity);
@@ -269,7 +274,7 @@ function buildKeralaChunkData(params: {
     }
 
     // Kerala tiled-roof village houses & roadside town shops
-    const houseCount = quality === 'low' ? 3 : 6;
+    const houseCount = quality === 'very_low' || quality === 'low' ? 3 : 6;
     for (let i = 0; i < houseCount; i++) {
       const rx = minWx + 20 + rng() * (size - 40);
       const rz = minWz + 20 + rng() * (size - 40);
@@ -364,52 +369,66 @@ export function KeralaWorldStreamer({ vehiclePosRef }: KeralaWorldStreamerProps)
     };
   }, []);
 
-  // Shared reusable procedural geometries & materials for streamed Kerala props (zero per-chunk shader churn)
+  // Shared reusable procedural PBR geometries & materials for streamed Kerala props
   const sharedAssets = useMemo(() => {
+    const asphaltDetail = createAsphaltPBRDetailMaps(4);
+    const terrainDetail = createTerrainPBRTextures(18, 4);
+
     const asphaltMat = new THREE.MeshStandardMaterial({
       color: '#2d3138',
-      roughness: 0.88,
-      metalness: 0.05,
+      normalMap: asphaltDetail.normalMap,
+      normalScale: new THREE.Vector2(0.8, 0.8),
+      roughnessMap: asphaltDetail.roughnessMap,
+      roughness: 0.84,
+      metalness: 0.06,
     });
     const unpavedMat = new THREE.MeshStandardMaterial({
       color: '#7a4a2b',
-      roughness: 0.96,
-      metalness: 0.02,
+      normalMap: terrainDetail.normalMap,
+      roughnessMap: terrainDetail.roughnessMap,
+      roughness: 0.94,
+      metalness: 0.03,
     });
     const bridgeMat = new THREE.MeshStandardMaterial({
       color: '#8f9398',
-      roughness: 0.82,
+      roughness: 0.8,
       metalness: 0.08,
     });
     const terrainMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.94,
-      metalness: 0.02,
+      map: terrainDetail.albedoNoise,
+      normalMap: terrainDetail.normalMap,
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      roughnessMap: terrainDetail.roughnessMap,
+      roughness: 0.9,
+      metalness: 0.03,
     });
     const palmGeo = new THREE.ConeGeometry(2.6, 11.5, 6);
     palmGeo.translate(0, 5.75, 0);
-    const palmMat = new THREE.MeshStandardMaterial({ color: '#2f6a2e', roughness: 0.88 });
+    const palmMat = new THREE.MeshStandardMaterial({ color: '#2f6a2e', roughness: 0.84 });
 
     const canopyGeo = new THREE.DodecahedronGeometry(3.6, 0);
     canopyGeo.translate(0, 5.2, 0);
-    const canopyMat = new THREE.MeshStandardMaterial({ color: '#275325', roughness: 0.9 });
+    const canopyMat = new THREE.MeshStandardMaterial({ color: '#275325', roughness: 0.86 });
 
     const teaGeo = new THREE.BoxGeometry(3.4, 1.35, 3.4);
     teaGeo.translate(0, 0.65, 0);
-    const teaMat = new THREE.MeshStandardMaterial({ color: '#3b7b30', roughness: 0.86 });
+    const teaMat = new THREE.MeshStandardMaterial({ color: '#3b7b30', roughness: 0.82 });
 
     const houseGeo = new THREE.BoxGeometry(6.2, 3.6, 4.8);
     const houseMat = new THREE.MeshStandardMaterial({ color: '#d8c5a8', roughness: 0.84 });
 
     const waterMat = new THREE.MeshStandardMaterial({
-      color: '#2b5f66',
-      roughness: 0.25,
-      metalness: 0.2,
+      color: '#23565e',
+      roughness: 0.14,
+      metalness: 0.45,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.84,
     });
 
     return {
+      asphaltDetail,
+      terrainDetail,
       asphaltMat,
       unpavedMat,
       bridgeMat,
@@ -436,6 +455,12 @@ export function KeralaWorldStreamer({ vehiclePosRef }: KeralaWorldStreamerProps)
         c.bridgeGeo?.dispose();
       }
       cache.clear();
+      sharedAssets.asphaltDetail.normalMap.dispose();
+      sharedAssets.asphaltDetail.roughnessMap.dispose();
+      sharedAssets.terrainDetail.albedoNoise.dispose();
+      sharedAssets.terrainDetail.normalMap.dispose();
+      sharedAssets.terrainDetail.roughnessMap.dispose();
+      sharedAssets.terrainDetail.aoMap.dispose();
       sharedAssets.asphaltMat.dispose();
       sharedAssets.unpavedMat.dispose();
       sharedAssets.bridgeMat.dispose();
@@ -453,6 +478,13 @@ export function KeralaWorldStreamer({ vehiclePosRef }: KeralaWorldStreamerProps)
   }, [sharedAssets]);
 
   useFrame(() => {
+    // Dynamically update wet-road and wet-terrain sheen across all 14 streamed Kerala districts
+    const wet = weatherRuntime.wetness;
+    sharedAssets.asphaltMat.roughness = THREE.MathUtils.lerp(0.84, 0.18, wet);
+    sharedAssets.asphaltMat.metalness = THREE.MathUtils.lerp(0.05, 0.24, wet);
+    sharedAssets.unpavedMat.roughness = THREE.MathUtils.lerp(0.94, 0.28, wet);
+    sharedAssets.terrainMat.roughness = THREE.MathUtils.lerp(0.9, 0.34, wet);
+
     const lx = vehiclePosRef.current.x;
     const lz = vehiclePosRef.current.z;
     const globalX = lx + worldOrigin.x;
@@ -464,7 +496,7 @@ export function KeralaWorldStreamer({ vehiclePosRef }: KeralaWorldStreamerProps)
     if (gridKey === lastChunkGridRef.current) return;
     lastChunkGridRef.current = gridKey;
 
-    const radius = graphicsQuality === 'low' ? 1 : 2;
+    const radius = getGraphicsPreset(graphicsQuality).streamerRadius;
     const needed = new Set<string>();
     const nextList: StreamedChunkData[] = [];
     const graph = getLoadedKeralaRoadGraph();

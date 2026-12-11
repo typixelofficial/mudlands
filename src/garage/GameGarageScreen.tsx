@@ -43,6 +43,11 @@ import { useGameStore } from '../store/useGameStore';
 import { loadPlayerState, savePlayerState } from '../storage/indexedDb';
 import { PHASE14_MISSIONS } from '../world/missions';
 import { MUD01_LANDMARKS } from '../world/regions';
+import {
+  ALL_GRAPHICS_QUALITIES,
+  GRAPHICS_PRESETS,
+  detectRecommendedGraphicsQuality,
+} from '../scene/graphicsConfig';
 import { KeralaFullMapModal } from '../ui/KeralaFullMapModal';
 import { MultiplayerHubModal } from '../ui/MultiplayerHubModal';
 import { soundEngine } from '../audio/soundEngine';
@@ -1287,13 +1292,28 @@ export function GameGarageScreen({
               </h2>
             </div>
 
-            {/* Graphics Quality */}
+            {/* Graphics Quality (5 Tiers) */}
             <div className="space-y-2">
-              <label className="font-mono text-[11px] uppercase tracking-[0.2em] text-zinc-400">
-                Graphics Preset
-              </label>
-              <div className="grid grid-cols-3 gap-1.5">
-                {(['low', 'medium', 'high'] as GraphicsQuality[]).map((q) => (
+              <div className="flex items-center justify-between">
+                <label className="font-mono text-[11px] uppercase tracking-[0.2em] text-zinc-400">
+                  Graphics Preset (5 Tiers)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    useGameStore
+                      .getState()
+                      .setGraphicsQuality(detectRecommendedGraphicsQuality().quality);
+                    persistCurrentState();
+                  }}
+                  className="font-mono text-[11px] text-[#38bdf8] hover:text-sky-300 cursor-pointer"
+                >
+                  Auto-Detect Platform
+                </button>
+              </div>
+              <div className="grid grid-cols-5 gap-1.5">
+                {ALL_GRAPHICS_QUALITIES.map((q) => (
                   <button
                     key={q}
                     type="button"
@@ -1302,16 +1322,20 @@ export function GameGarageScreen({
                       useGameStore.getState().setGraphicsQuality(q);
                       persistCurrentState();
                     }}
-                    className={`py-2.5 font-display text-sm font-medium uppercase tracking-wider border cursor-pointer transition-colors ${
+                    className={`py-2.5 font-display text-xs sm:text-sm font-medium uppercase tracking-wider border cursor-pointer transition-colors ${
                       graphicsQuality === q
                         ? 'bg-white text-zinc-950 border-white'
                         : 'bg-black/70 text-zinc-300 border-white/12 hover:border-white/30'
                     }`}
                   >
-                    {q}
+                    {GRAPHICS_PRESETS[q].shortLabel}
                   </button>
                 ))}
               </div>
+              <p className="text-xs text-zinc-500">
+                {(GRAPHICS_PRESETS[graphicsQuality] ?? GRAPHICS_PRESETS.high).label}:{' '}
+                {(GRAPHICS_PRESETS[graphicsQuality] ?? GRAPHICS_PRESETS.high).targetNote}
+              </p>
             </div>
 
             {/* Master Audio */}

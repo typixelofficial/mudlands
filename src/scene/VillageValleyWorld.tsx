@@ -10,10 +10,15 @@ import {
   type WorldPropLayout,
 } from '../world/terrain';
 import {
+  createLateriteWallTextures,
+  createMistPlumeTexture,
   createSignTexture,
-  createTerrainDetailTexture,
+  createTerrainPBRTextures,
   createTerracottaRoofTexture,
+  createWaterRippleNormalMap,
 } from '../world/textures';
+import { weatherRuntime } from '../world/weatherSystem';
+import { getGraphicsPreset } from './graphicsConfig';
 import { useGameStore } from '../store/useGameStore';
 import { RealisticFuelStation } from './RealisticFuelStation';
 
@@ -22,6 +27,14 @@ interface VillageValleyWorldProps {
 }
 
 const PADDY_STALK_COUNT = 260;
+const TEA_BUSH_COUNT = 128;
+
+export const WATERFALL_ANCHOR: readonly [number, number, number] = [-122, 10, -118];
+export const VILLAGE_BUS_STOP_POS: readonly [number, number] = [-11.5, 42.5];
+
+const _dryTerrainTint = new THREE.Color('#ffffff');
+const _wetTerrainTint = new THREE.Color('#a49d94');
+const _tmpTerrainColor = new THREE.Color();
 
 /**
  * MUD-01: Village Valley — Overhauled Kerala-inspired 3D environment:
@@ -34,21 +47,31 @@ const PADDY_STALK_COUNT = 260;
  * - Coconut palms, rainforest canopy, dense tropical banana/fern undergrowth & reflective rain puddles
  */
 export function VillageValleyWorld({ propsLayout }: VillageValleyWorldProps) {
-  const weather = useGameStore((s) => s.weather);
   const timeOfDay = useGameStore((s) => s.timeOfDay);
+  const graphicsQuality = useGameStore((s) => s.graphicsQuality);
+  const terrainMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const waterMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const puddleMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const waterfallMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const waterfallMistRef = useRef<THREE.Mesh>(null);
+  const teaBushRef = useRef<THREE.InstancedMesh>(null);
 
-  const isNightOrDusk = timeOfDay < 6.4 || timeOfDay > 17.8;
+  const isNightOrDusk = timeOfDay < 6.5 || timeOfDay > 17.6;
 
-  // 1. Build 161x161 terrain BufferGeometry matching Rapier heightfield 1:1 + textures
+  // 1. Build 161x161 terrain BufferGeometry matching Rapier heightfield 1:1 + PBR textures
   const {
     terrainGeo,
     terrainTextures,
+    lateriteTex,
+    waterNormalMap,
+    puddleNormalMap,
+    mistTex,
     roofTex,
     signTextures,
     teaShopSignTex,
     garageSignTex,
+    busStopSignTex,
+    viewpointSignTex,
   } = useMemo(() => {
     const geo = new THREE.PlaneGeometry(
       TERRAIN_SIZE,
@@ -59,6 +82,9 @@ export function VillageValleyWorld({ propsLayout }: VillageValleyWorldProps) {
     geo.rotateX(-Math.PI / 2);
 
     const posAttr = geo.attributes.position as THREE.BufferAttribute;
+    const uvAttr = geo.attributes.uv as THREE.BufferAttribute;
+    // Provide uv2 for Three.js aoMap support
+    geo.setAttribute('uv2', new THREE.BufferAttribute(new Float32Array(uvAttr.array), 2));
     const colors = new Float32Array(posAttr.count * 3);
 
     for (let i = 0; i < posAttr.count; i++) {
@@ -77,7 +103,12 @@ export function VillageValleyWorld({ propsLayout }: VillageValleyWorldProps) {
     geo.computeVertexNormals();
     geo.computeBoundingSphere();
 
-    const textures = createTerrainDetailTexture();
+    const aniso = getGraphicsPreset(graphicsQuality).anisotropy;
+    const textures = createTerrainPBRTextures(48, aniso);
+    const laterite = createLateriteWallTextures(Math.min(8, aniso));
+    const wNorm = createWaterRippleNormalMap(10, 4);
+    const pNorm = createWaterRippleNormalMap(3, 3);
+    const mTex = createMistPlumeTexture();
     const roof = createTerracottaRoofTexture();
     const signs = propsLayout.signposts.map((s) => createSignTexture(s.label));
 
@@ -93,16 +124,34 @@ export function VillageValleyWorld({ propsLayout }: VillageValleyWorldProps) {
       textColor: '#f8fafc',
       sublabel: 'CHASSIS REPAIR · SUSPENSION SERVICE',
     });
+    const busStopSign = createSignTexture('KAVU BUS STOP', {
+      bg: '#133a5e',
+      accent: '#facc15',
+      textColor: '#f8fafc',
+      sublabel: 'KSRTC · KOZHIKODE ↔ WAYANAD GHAT',
+    });
+    const viewpointSign = createSignTexture('GHATS VIEWPOINT', {
+      bg: '#183624',
+      accent: '#fbbf24',
+      textColor: '#f8fafc',
+      sublabel: 'WESTERN GHATS VALLEY OVERLOOK · 740M',
+    });
 
     return {
       terrainGeo: geo,
       terrainTextures: textures,
+      lateriteTex: laterite,
+      waterNormalMap: wNorm,
+      puddleNormalMap: pNorm,
+      mistTex: mTex,
       roofTex: roof,
       signTextures: signs,
       teaShopSignTex: teaSign,
       garageSignTex: garageSign,
+      busStopSignTex: busStopSign,
+      viewpointSignTex: viewpointSign,
     };
-  }, [propsLayout.signposts]);
+  }, [propsLayout.signposts, graphicsQuality]);
 
   // 2. Sculpted granite boulder geometry
   const boulderGeo = useMemo(() => {
@@ -388,6 +437,31 @@ export function VillageValleyWorld({ propsLayout }: VillageValleyWorldProps) {
       if (paddyStalkRef.current.instanceColor) paddyStalkRef.current.instanceColor.needsUpdate = true;
       paddyStalkRef.current.computeBoundingSphere();
     }
+
+    // Populate terraced hillside Tea Estate bushes on eastern Western Ghats slope
+    if (teaBushRef.current) {
+      let idx = 0;
+      for (let row = 0; row < 8 && idx < TEA_BUSH_COUNT; row++) {
+        for (let c = 0; c < 16 && idx < TEA_BUSH_COUNT; c++) {
+          const tx = 104 + c * 3.8 + Math.sin(row * 1.4) * 1.2;
+          const tz = -114 + row * 5.2 + Math.cos(c * 0.7) * 1.4;
+          const ty = getTerrainHeight(tx, tz);
+          dummy.position.set(tx, ty + 0.35, tz);
+          dummy.rotation.set(0, ((row * 13 + c * 7) % 10) * 0.3, 0);
+          const sx = 2.6 + ((idx * 17) % 5) * 0.25;
+          const sy = 0.85 + ((idx * 11) % 4) * 0.12;
+          dummy.scale.set(sx, sy, 2.2);
+          dummy.updateMatrix();
+          teaBushRef.current.setMatrixAt(idx, dummy.matrix);
+          color.setHSL(0.285 + ((idx % 5) - 2) * 0.008, 0.52, 0.26 + (idx % 3) * 0.035);
+          teaBushRef.current.setColorAt(idx, color);
+          idx++;
+        }
+      }
+      teaBushRef.current.instanceMatrix.needsUpdate = true;
+      if (teaBushRef.current.instanceColor) teaBushRef.current.instanceColor.needsUpdate = true;
+      teaBushRef.current.computeBoundingSphere();
+    }
   }, [propsLayout]);
 
   // Dispose geometries & textures cleanly on unmount
@@ -395,11 +469,21 @@ export function VillageValleyWorld({ propsLayout }: VillageValleyWorldProps) {
     return () => {
       terrainGeo.dispose();
       terrainTextures.albedoNoise.dispose();
-      terrainTextures.bumpMap.dispose();
+      terrainTextures.normalMap.dispose();
+      terrainTextures.roughnessMap.dispose();
+      terrainTextures.aoMap.dispose();
+      lateriteTex.map.dispose();
+      lateriteTex.normalMap.dispose();
+      lateriteTex.roughnessMap.dispose();
+      waterNormalMap.dispose();
+      puddleNormalMap.dispose();
+      mistTex.dispose();
       roofTex.dispose();
-      signTextures.forEach((t) => t.dispose());
+      signTextures.forEach((s) => s.dispose());
       teaShopSignTex.dispose();
       garageSignTex.dispose();
+      busStopSignTex.dispose();
+      viewpointSignTex.dispose();
       boulderGeo.dispose();
       palmTrunkGeo.dispose();
       palmCrownGeo.dispose();
@@ -414,10 +498,16 @@ export function VillageValleyWorld({ propsLayout }: VillageValleyWorldProps) {
   }, [
     terrainGeo,
     terrainTextures,
+    lateriteTex,
+    waterNormalMap,
+    puddleNormalMap,
+    mistTex,
     roofTex,
     signTextures,
     teaShopSignTex,
     garageSignTex,
+    busStopSignTex,
+    viewpointSignTex,
     boulderGeo,
     palmTrunkGeo,
     palmCrownGeo,
@@ -430,52 +520,129 @@ export function VillageValleyWorld({ propsLayout }: VillageValleyWorldProps) {
     paddyStalkGeo,
   ]);
 
-  // Subtle creek water & rain puddle sheen animation
-  useFrame(({ clock }) => {
+  // Continuous PBR wetness, flowing creek water, puddle reflections & waterfall cascade animation
+  useFrame(({ clock }, delta) => {
     const t = clock.getElapsedTime();
-    if (waterMatRef.current) {
-      waterMatRef.current.roughness = 0.12 + Math.sin(t * 1.8) * 0.03;
+    const dt = Math.min(delta, 0.05);
+    const w = weatherRuntime;
+
+    if (terrainMatRef.current) {
+      // Wet monsoon ground darkens slightly and drops roughness so headlights & sky shimmer in mud ruts
+      terrainMatRef.current.roughness = THREE.MathUtils.lerp(0.92, 0.28, w.wetness);
+      terrainMatRef.current.metalness = THREE.MathUtils.lerp(0.02, 0.16, w.wetness);
+      terrainMatRef.current.envMapIntensity = 0.65 + w.wetness * 1.15;
+      _tmpTerrainColor.copy(_dryTerrainTint).lerp(_wetTerrainTint, w.wetness * 0.72);
+      terrainMatRef.current.color.copy(_tmpTerrainColor);
     }
+
+    // Animated creek flow & rain ripple agitation
+    waterNormalMap.offset.x = (t * 0.055) % 1;
+    waterNormalMap.offset.y = (t * 0.022) % 1;
+    if (waterMatRef.current) {
+      waterMatRef.current.roughness = 0.08 + w.rainIntensity * 0.06 + Math.sin(t * 1.8) * 0.015;
+      waterMatRef.current.normalScale.set(
+        0.55 + w.rainIntensity * 0.65,
+        0.55 + w.rainIntensity * 0.65
+      );
+    }
+
+    // Road puddle rain ripples & mirror-like headlight specular response
+    puddleNormalMap.offset.x = (t * (0.04 + w.rainIntensity * 0.16)) % 1;
+    puddleNormalMap.offset.y = -(t * (0.03 + w.rainIntensity * 0.14)) % 1;
     if (puddleMatRef.current) {
-      puddleMatRef.current.roughness = weather === 'rain' ? 0.05 : 0.09;
-      puddleMatRef.current.opacity = weather === 'rain' ? 0.72 : weather === 'mist' ? 0.52 : 0.24;
+      puddleMatRef.current.roughness = THREE.MathUtils.lerp(0.11, 0.03, w.puddleFill);
+      puddleMatRef.current.metalness = THREE.MathUtils.lerp(0.45, 0.78, w.puddleFill);
+      puddleMatRef.current.opacity = THREE.MathUtils.clamp(0.14 + w.puddleFill * 0.68, 0.12, 0.84);
+      puddleMatRef.current.normalScale.set(
+        0.18 + w.rainIntensity * 0.65,
+        0.18 + w.rainIntensity * 0.65
+      );
+    }
+
+    // Cascading Western Ghats waterfall animation
+    if (waterfallMatRef.current && waterfallMatRef.current.normalMap) {
+      waterfallMatRef.current.normalMap.offset.y = (waterfallMatRef.current.normalMap.offset.y + dt * 1.35) % 1;
+    }
+    if (waterfallMistRef.current) {
+      const pulse = 1 + Math.sin(t * 1.9) * 0.12;
+      waterfallMistRef.current.scale.set(pulse * 12, pulse * 7.5, 1);
     }
   });
 
-  // Wet ground PBR response during monsoon rain
-  const terrainRoughness = weather === 'rain' ? 0.34 : weather === 'mist' ? 0.62 : 0.86;
-  const terrainMetalness = weather === 'rain' ? 0.12 : 0.04;
-
   const { teaShop, fuelStation, repairGarage, constructionSite } = propsLayout;
+
+  // Village roadside streetlight coordinates
+  const streetLights = useMemo<Array<[number, number, number]>>(
+    () => [
+      [-8.5, getTerrainHeight(-8.5, 56), 56],
+      [9.5, getTerrainHeight(9.5, 42), 42],
+      [-9.5, getTerrainHeight(-9.5, 24), 24],
+      [10.5, getTerrainHeight(10.5, 6), 6],
+      [-10.5, getTerrainHeight(-10.5, -14), -14],
+      [10.0, getTerrainHeight(10.0, -34), -34],
+      [-42, getTerrainHeight(-42, 42), 42],
+      [34, getTerrainHeight(34, 58), 58],
+    ],
+    []
+  );
+
+  // Mossy Kerala laterite compound wall runs along village verges (well clear of roads)
+  const lateriteWalls = useMemo<Array<{ x: number; y: number; z: number; len: number; yaw: number }>>(
+    () => [
+      { x: -13.5, y: getTerrainHeight(-13.5, 16), z: 16, len: 14, yaw: Math.PI / 2 },
+      { x: -13.5, y: getTerrainHeight(-13.5, -4), z: -4, len: 12, yaw: Math.PI / 2 },
+      { x: 14.5, y: getTerrainHeight(14.5, 18), z: 18, len: 15, yaw: Math.PI / 2 },
+      { x: 14.5, y: getTerrainHeight(14.5, -16), z: -16, len: 13, yaw: Math.PI / 2 },
+      { x: -34, y: getTerrainHeight(-34, 30), z: 30, len: 14, yaw: 0.24 },
+    ],
+    []
+  );
+
+  const busStopY = useMemo(
+    () => getTerrainHeight(VILLAGE_BUS_STOP_POS[0], VILLAGE_BUS_STOP_POS[1]),
+    []
+  );
+  const viewpointY = useMemo(() => getTerrainHeight(132, -132), []);
+  const waterfallBaseY = useMemo(
+    () => getTerrainHeight(WATERFALL_ANCHOR[0], WATERFALL_ANCHOR[2]),
+    []
+  );
 
   return (
     <group name="MUD-01-Village-Valley">
-      {/* Main Procedural Terrain (12 Physical Surfaces) */}
+      {/* Main Procedural Terrain (12 Physical Surfaces + Full PBR Normal / Roughness / AO Maps) */}
       <mesh geometry={terrainGeo} receiveShadow>
         <meshStandardMaterial
+          ref={terrainMatRef}
           vertexColors
           map={terrainTextures.albedoNoise}
-          bumpMap={terrainTextures.bumpMap}
-          bumpScale={0.16}
-          roughness={terrainRoughness}
-          metalness={terrainMetalness}
+          normalMap={terrainTextures.normalMap}
+          normalScale={new THREE.Vector2(1.15, 1.15)}
+          roughnessMap={terrainTextures.roughnessMap}
+          aoMap={terrainTextures.aoMap}
+          aoMapIntensity={0.62}
+          roughness={0.86}
+          metalness={0.04}
         />
       </mesh>
 
-      {/* Monsoon Creek Water Plane */}
+      {/* Monsoon Creek Water Plane with Animated Ripple Normals */}
       <mesh position={[0, WATER_LEVEL, -102]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <planeGeometry args={[TERRAIN_SIZE - 40, 74, 1, 1]} />
         <meshStandardMaterial
           ref={waterMatRef}
-          color="#21464b"
-          roughness={0.12}
-          metalness={0.42}
+          color="#1f444a"
+          normalMap={waterNormalMap}
+          normalScale={new THREE.Vector2(0.7, 0.7)}
+          roughness={0.1}
+          metalness={0.52}
+          envMapIntensity={1.45}
           transparent
-          opacity={0.8}
+          opacity={0.82}
         />
       </mesh>
 
-      {/* Reflective Monsoon Road & Trail Puddles */}
+      {/* Reflective Monsoon Road & Trail Puddles (shared reactive material) */}
       <group name="Monsoon-Puddles">
         {propsLayout.puddles.map((p, idx) => (
           <mesh
@@ -485,14 +652,17 @@ export function VillageValleyWorld({ propsLayout }: VillageValleyWorldProps) {
             scale={[p.rx, p.rz, 1]}
             receiveShadow
           >
-            <circleGeometry args={[1, 16]} />
+            <circleGeometry args={[1, 18]} />
             <meshStandardMaterial
               ref={idx === 0 ? puddleMatRef : undefined}
-              color="#2b3a40"
-              roughness={weather === 'rain' ? 0.05 : 0.09}
-              metalness={0.55}
+              color="#263740"
+              normalMap={puddleNormalMap}
+              normalScale={new THREE.Vector2(0.3, 0.3)}
+              roughness={0.05}
+              metalness={0.65}
+              envMapIntensity={1.85}
               transparent
-              opacity={weather === 'rain' ? 0.72 : weather === 'mist' ? 0.52 : 0.24}
+              opacity={0.48}
               depthWrite={false}
               polygonOffset
               polygonOffsetFactor={-1}
@@ -983,8 +1153,203 @@ export function VillageValleyWorld({ propsLayout }: VillageValleyWorldProps) {
         args={[undergrowthGeo, undefined, propsLayout.undergrowth.length]}
         receiveShadow
       >
-        <meshStandardMaterial color="#ffffff" roughness={0.72} side={THREE.DoubleSide} />
+        <meshStandardMaterial color="#ffffff" roughness={0.68} side={THREE.DoubleSide} />
       </instancedMesh>
+
+      {/* Terraced High-Range Kerala Tea Estate Bushes (Eastern Hillside) */}
+      <instancedMesh
+        ref={teaBushRef}
+        args={[undefined, undefined, TEA_BUSH_COUNT]}
+        castShadow
+        receiveShadow
+      >
+        <dodecahedronGeometry args={[0.72, 1]} />
+        <meshStandardMaterial color="#ffffff" roughness={0.78} />
+      </instancedMesh>
+
+      {/* Authentic Mossy Kerala Laterite Stone Compound Walls along Village Road */}
+      <group name="Kerala-Laterite-Walls">
+        {lateriteWalls.map((w, i) => (
+          <group key={`lwall-${i}`} position={[w.x, w.y, w.z]} rotation={[0, w.yaw, 0]}>
+            <mesh position={[0, 0.55, 0]} castShadow receiveShadow>
+              <boxGeometry args={[w.len, 1.1, 0.36]} />
+              <meshStandardMaterial
+                map={lateriteTex.map}
+                normalMap={lateriteTex.normalMap}
+                normalScale={new THREE.Vector2(1.4, 1.4)}
+                roughnessMap={lateriteTex.roughnessMap}
+                roughness={0.88}
+              />
+            </mesh>
+            {/* Laterite gate pillars at each end */}
+            {[-w.len * 0.5, w.len * 0.5].map((px, pi) => (
+              <mesh key={`lpil-${pi}`} position={[px, 0.74, 0]} castShadow receiveShadow>
+                <boxGeometry args={[0.52, 1.48, 0.52]} />
+                <meshStandardMaterial
+                  map={lateriteTex.map}
+                  normalMap={lateriteTex.normalMap}
+                  roughness={0.86}
+                />
+              </mesh>
+            ))}
+          </group>
+        ))}
+      </group>
+
+      {/* Kerala Village Bus Stop Shelter (Kavu Bus Stop) */}
+      <group
+        name="Kerala-Village-Bus-Stop"
+        position={[VILLAGE_BUS_STOP_POS[0], busStopY, VILLAGE_BUS_STOP_POS[1]]}
+        rotation={[0, Math.PI * 0.5, 0]}
+      >
+        <mesh position={[0, 0.08, 0]} receiveShadow>
+          <boxGeometry args={[5.2, 0.16, 2.5]} />
+          <meshStandardMaterial color="#787d84" roughness={0.88} />
+        </mesh>
+        <mesh position={[0, 1.35, -0.95]} castShadow receiveShadow>
+          <boxGeometry args={[4.8, 2.5, 0.24]} />
+          <meshStandardMaterial color="#e7dec8" roughness={0.82} />
+        </mesh>
+        <mesh position={[0, 0.55, -0.45]} castShadow>
+          <boxGeometry args={[3.9, 0.14, 0.52]} />
+          <meshStandardMaterial color="#6b4226" roughness={0.82} />
+        </mesh>
+        {[-2.2, 2.2].map((cx, ci) => (
+          <mesh key={`bspost-${ci}`} position={[cx, 1.35, 0.85]} castShadow>
+            <cylinderGeometry args={[0.06, 0.07, 2.5, 8]} />
+            <meshStandardMaterial color="#1d4ed8" roughness={0.48} metalness={0.5} />
+          </mesh>
+        ))}
+        <mesh position={[0, 2.68, 0.05]} rotation={[0.1, 0, 0]} castShadow>
+          <boxGeometry args={[5.3, 0.14, 2.7]} />
+          <meshStandardMaterial color="#1e3a8a" roughness={0.55} metalness={0.35} />
+        </mesh>
+        <mesh position={[0, 2.75, 1.42]}>
+          <boxGeometry args={[3.8, 0.68, 0.08]} />
+          <meshStandardMaterial map={busStopSignTex} roughness={0.42} />
+        </mesh>
+        <mesh position={[0, 2.48, 0.55]}>
+          <sphereGeometry args={[0.09, 8, 8]} />
+          <meshStandardMaterial
+            color="#fef9c3"
+            emissive="#fbbf24"
+            emissiveIntensity={isNightOrDusk ? 3.5 : 0.25}
+          />
+        </mesh>
+      </group>
+
+      {/* Western Ghats Cascading Cliff Waterfall & Plunge Mist */}
+      <group
+        name="Western-Ghats-Waterfall"
+        position={[WATERFALL_ANCHOR[0], waterfallBaseY, WATERFALL_ANCHOR[2]]}
+        rotation={[0, 0.68, 0]}
+      >
+        {/* Dark wet basalt cliff face behind cascade */}
+        <mesh position={[0, 7.5, -1.8]} castShadow receiveShadow>
+          <boxGeometry args={[14, 16, 4.2]} />
+          <meshStandardMaterial color="#343a40" roughness={0.52} metalness={0.14} />
+        </mesh>
+        {/* Cascading foamy whitewater sheet */}
+        <mesh position={[0, 7.2, 0.5]} rotation={[-0.12, 0, 0]}>
+          <planeGeometry args={[5.8, 15.2]} />
+          <meshStandardMaterial
+            ref={waterfallMatRef}
+            color="#d9eef7"
+            normalMap={waterNormalMap}
+            normalScale={new THREE.Vector2(1.1, 1.8)}
+            emissive="#7db2cc"
+            emissiveIntensity={0.22}
+            roughness={0.16}
+            metalness={0.18}
+            transparent
+            opacity={0.78}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+        {/* Plunge pool & rising spray plume */}
+        <mesh position={[0, 0.12, 3.6]} rotation={[-Math.PI / 2, 0, 0]}>
+          <circleGeometry args={[6.4, 20]} />
+          <meshStandardMaterial
+            color="#2b5f69"
+            roughness={0.08}
+            metalness={0.48}
+            transparent
+            opacity={0.82}
+          />
+        </mesh>
+        <mesh ref={waterfallMistRef} position={[0, 2.6, 2.8]} renderOrder={3}>
+          <planeGeometry args={[1, 1]} />
+          <meshBasicMaterial
+            map={mistTex}
+            color="#e2f1f8"
+            transparent
+            opacity={0.46}
+            depthWrite={false}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+      </group>
+
+      {/* Western Ghats Mountain Viewpoint Overlook (Eastern Ridge) */}
+      <group name="Ghats-Mountain-Viewpoint" position={[132, viewpointY, -132]} rotation={[0, -0.78, 0]}>
+        <mesh position={[0, 0.15, 0]} receiveShadow>
+          <boxGeometry args={[8.5, 0.3, 6.2]} />
+          <meshStandardMaterial
+            map={lateriteTex.map}
+            normalMap={lateriteTex.normalMap}
+            roughness={0.86}
+          />
+        </mesh>
+        {/* Timber viewing railing */}
+        <mesh position={[0, 1.05, -2.85]} castShadow>
+          <boxGeometry args={[8.2, 0.12, 0.12]} />
+          <meshStandardMaterial color="#4e321e" roughness={0.85} />
+        </mesh>
+        {[-3.8, -1.9, 0, 1.9, 3.8].map((rx, ri) => (
+          <mesh key={`vpost-${ri}`} position={[rx, 0.65, -2.85]} castShadow>
+            <boxGeometry args={[0.14, 1.0, 0.14]} />
+            <meshStandardMaterial color="#3c2516" roughness={0.88} />
+          </mesh>
+        ))}
+        {/* Viewpoint info signboard */}
+        <mesh position={[-3.0, 1.65, -2.2]} castShadow>
+          <boxGeometry args={[2.6, 0.72, 0.1]} />
+          <meshStandardMaterial map={viewpointSignTex} roughness={0.4} />
+        </mesh>
+      </group>
+
+      {/* Warm Dusk & Night Reactive Kerala Village Streetlights */}
+      <group name="Kerala-Village-Streetlights">
+        {streetLights.map(([sx, sy, sz], i) => (
+          <group key={`slight-${i}`} position={[sx, sy, sz]}>
+            <mesh position={[0, 3.1, 0]} castShadow>
+              <cylinderGeometry args={[0.07, 0.11, 6.2, 7]} />
+              <meshStandardMaterial color="#4b5563" roughness={0.62} metalness={0.55} />
+            </mesh>
+            <mesh position={[sx < 0 ? 0.55 : -0.55, 6.0, 0]} rotation={[0, 0, sx < 0 ? -0.25 : 0.25]}>
+              <cylinderGeometry args={[0.04, 0.05, 1.3, 6]} />
+              <meshStandardMaterial color="#4b5563" roughness={0.55} metalness={0.6} />
+            </mesh>
+            <mesh position={[sx < 0 ? 1.1 : -1.1, 6.12, 0]}>
+              <boxGeometry args={[0.42, 0.14, 0.24]} />
+              <meshStandardMaterial
+                color="#fef3c7"
+                emissive="#f59e0b"
+                emissiveIntensity={isNightOrDusk ? 4.8 : 0.15}
+              />
+            </mesh>
+            {isNightOrDusk && i % 2 === 0 && (
+              <pointLight
+                position={[sx < 0 ? 1.1 : -1.1, 5.7, 0]}
+                color="#ffbe6b"
+                intensity={14}
+                distance={20}
+                decay={2}
+              />
+            )}
+          </group>
+        ))}
+      </group>
     </group>
   );
 }

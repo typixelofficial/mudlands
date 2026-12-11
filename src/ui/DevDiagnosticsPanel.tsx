@@ -3,9 +3,15 @@ import { Bug, ChevronDown, ChevronUp } from 'lucide-react';
 import { inputManager, type InputDiagnosticsSnapshot } from '../input/inputManager';
 import { useGameStore } from '../store/useGameStore';
 import { useMultiplayerStore } from '../store/useMultiplayerStore';
+import {
+  getGraphicsPreset,
+  perfMonitor,
+  type LivePerformanceSnapshot,
+} from '../scene/graphicsConfig';
+import { getWeatherLabel, weatherRuntime } from '../world/weatherSystem';
 
 /**
- * Development-only Input & Network Diagnostics Panel (Phase 17.1).
+ * Development-only Input, Rendering & Network Diagnostics Panel (Phases 17.1 & 18).
  * Strictly disabled in production builds (import.meta.env.DEV === false).
  */
 export function DevDiagnosticsPanel() {
@@ -18,8 +24,13 @@ function DevDiagnosticsPanelInner() {
   const [inputSnap, setInputSnap] = useState<InputDiagnosticsSnapshot>(() =>
     inputManager.getDiagnosticsSnapshot()
   );
+  const [perfSnap, setPerfSnap] = useState<LivePerformanceSnapshot>(() =>
+    perfMonitor.getSnapshot()
+  );
 
   const speedKmh = useGameStore((s) => s.telemetry.speedKmh);
+  const graphicsQuality = useGameStore((s) => s.graphicsQuality);
+  const weather = useGameStore((s) => s.weather);
   const account = useMultiplayerStore((s) => s.account);
   const currentRoom = useMultiplayerStore((s) => s.currentRoom);
   const diagnostics = useMultiplayerStore((s) => s.diagnostics);
@@ -27,11 +38,15 @@ function DevDiagnosticsPanelInner() {
   useEffect(() => {
     if (!expanded) return;
     setInputSnap(inputManager.getDiagnosticsSnapshot());
+    setPerfSnap(perfMonitor.getSnapshot());
     const id = window.setInterval(() => {
       setInputSnap(inputManager.getDiagnosticsSnapshot());
-    }, 100);
+      setPerfSnap(perfMonitor.getSnapshot());
+    }, 150);
     return () => window.clearInterval(id);
   }, [expanded]);
+
+  const gfxPreset = getGraphicsPreset(graphicsQuality);
 
   return (
     <div className="fixed top-2 left-1/2 -translate-x-1/2 z-40 pointer-events-auto">
@@ -40,18 +55,18 @@ function DevDiagnosticsPanelInner() {
           type="button"
           onClick={() => setExpanded(true)}
           className="flex items-center gap-1.5 px-2.5 py-1 bg-black/75 hover:bg-black/90 border border-white/15 text-[10px] font-mono uppercase tracking-[0.14em] text-zinc-300 cursor-pointer"
-          title="Open Dev Input & Network Diagnostics"
+          title="Open Dev Performance, Input & Network Diagnostics"
         >
           <Bug className="w-3 h-3 text-[#38bdf8]" />
           <span>DEV DIAG</span>
           <ChevronDown className="w-3 h-3 text-zinc-500" />
         </button>
       ) : (
-        <div className="w-[320px] sm:w-[370px] bg-black/90 backdrop-blur-md border border-white/18 border-t-2 border-t-[#38bdf8] text-[10px] font-mono text-zinc-200 shadow-2xl">
+        <div className="w-[330px] sm:w-[390px] bg-black/92 backdrop-blur-md border border-white/18 border-t-2 border-t-[#38bdf8] text-[10px] font-mono text-zinc-200 shadow-2xl">
           <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-white/10 bg-white/[0.03]">
             <span className="flex items-center gap-1.5 uppercase tracking-[0.14em] text-[#38bdf8]">
               <Bug className="w-3 h-3" />
-              Dev Input &amp; Network Diagnostics
+              Dev Perf, Weather &amp; Network
             </span>
             <button
               type="button"
@@ -64,8 +79,53 @@ function DevDiagnosticsPanelInner() {
           </div>
 
           <div className="p-2.5 space-y-2.5">
-            {/* Input Diagnostics */}
+            {/* Rendering & Weather Performance */}
             <div>
+              <div className="text-[9px] uppercase tracking-[0.16em] text-zinc-500 mb-1">
+                Rendering &amp; Atmosphere ({gfxPreset.label})
+              </div>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1 tabular-nums">
+                <div className="flex justify-between">
+                  <span className="text-zinc-400">FPS / Frame</span>
+                  <span className={perfSnap.fps >= 45 ? 'text-emerald-400' : 'text-amber-400'}>
+                    {perfSnap.fps.toFixed(0)} · {perfSnap.frameTimeMs.toFixed(1)}ms
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-zinc-400">Draws / Tris</span>
+                  <span>
+                    {perfSnap.drawCalls} · {(perfSnap.triangles / 1000).toFixed(1)}k
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-zinc-400">Geo / Tex</span>
+                  <span>
+                    {perfSnap.geometries} / {perfSnap.textures}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-zinc-400">Heap / DPR</span>
+                  <span>
+                    {perfSnap.jsHeapUsedMb !== null ? `${perfSnap.jsHeapUsedMb}MB` : 'N/A'} ·{' '}
+                    {perfSnap.dynamicDprScale.toFixed(2)}x
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-zinc-400">Weather</span>
+                  <span className="text-orange-300 truncate">{getWeatherLabel(weather)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-zinc-400">Wet / Rain</span>
+                  <span>
+                    {Math.round(weatherRuntime.wetness * 100)}% /{' '}
+                    {Math.round(weatherRuntime.rainIntensity * 100)}%
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Input Diagnostics */}
+            <div className="pt-2 border-t border-white/10">
               <div className="text-[9px] uppercase tracking-[0.16em] text-zinc-500 mb-1">
                 Vehicle Input
               </div>

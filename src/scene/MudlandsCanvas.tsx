@@ -4,6 +4,7 @@ import { Canvas } from '@react-three/fiber';
 import { generateMud01Props } from '../world/terrain';
 import { useGameStore } from '../store/useGameStore';
 import { detectSoftwareGl } from './detectSoftwareGl';
+import { getGraphicsPreset, perfMonitor } from './graphicsConfig';
 import { EnvironmentRig } from './EnvironmentRig';
 import { VillageValleyWorld } from './VillageValleyWorld';
 import { KeralaRoadInfrastructure } from './KeralaRoadInfrastructure';
@@ -17,7 +18,7 @@ import { RemotePlayersLayer } from './RemotePlayersLayer';
 /**
  * Isolated full-viewport React Three Fiber 3D WebGL Canvas for MUDLANDS.
  * Configures tight 0.06m near plane for first-person cockpit clarity, ACES filmic tone mapping,
- * dynamic graphics quality scaling (Low / Medium / High), and WebGL context-loss recovery.
+ * PCFSoftShadowMap, 5-tier scalable graphics presets (Very Low -> Ultra), and context-loss recovery.
  */
 export function MudlandsCanvas() {
   const isSoftwareGl = useMemo(() => detectSoftwareGl(), []);
@@ -49,29 +50,29 @@ export function MudlandsCanvas() {
     );
   }
 
-  const baseMaxDpr =
-    graphicsQuality === 'low' ? 1 : graphicsQuality === 'medium' ? 1.4 : 2;
-  const scaledDpr = Math.max(0.65, Math.min(2.25, baseMaxDpr * resolutionScale));
-  const dpr: number | [number, number] = isSoftwareGl
-    ? 1
-    : [Math.min(1, scaledDpr), scaledDpr];
+  const preset = getGraphicsPreset(graphicsQuality);
+  const minDpr = Math.max(0.6, Math.min(2.0, preset.dprRange[0] * resolutionScale));
+  const maxDpr = Math.max(minDpr, Math.min(2.2, preset.dprRange[1] * resolutionScale));
+  const dpr: number | [number, number] = isSoftwareGl ? 1 : [minDpr, maxDpr];
+  perfMonitor.setDynamicDprScale(maxDpr);
 
-  const enableShadows = !isSoftwareGl && graphicsQuality !== 'low';
+  const enableShadows = !isSoftwareGl && preset.shadowsEnabled;
 
   return (
     <div className="fixed inset-0 w-full h-full bg-[#0e1013]">
       <Canvas
-        shadows={enableShadows}
+        shadows={enableShadows ? 'percentage' : false}
         dpr={dpr}
-        camera={{ fov: 64, near: 0.06, far: 950, position: [0, 5.5, 26] }}
+        camera={{ fov: 64, near: 0.06, far: 1050, position: [0, 5.5, 26] }}
         gl={{
-          antialias: !isSoftwareGl,
+          antialias: !isSoftwareGl && preset.antialias,
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.06,
+          toneMappingExposure: 1.08,
           outputColorSpace: THREE.SRGBColorSpace,
         }}
         onCreated={({ gl }) => {
+          gl.shadowMap.type = THREE.PCFSoftShadowMap;
           const canvas = gl.domElement;
           canvas.addEventListener(
             'webglcontextlost',

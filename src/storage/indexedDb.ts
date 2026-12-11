@@ -8,6 +8,10 @@ import {
   DEFAULT_MOBILE_SETTINGS,
   DEFAULT_VEHICLE_CUSTOMIZATION,
 } from '../types/platform';
+import {
+  normalizeGraphicsQuality,
+  normalizeWeatherType,
+} from '../world/weatherSystem';
 
 const DB_NAME = 'mudlands_game_db';
 const DB_VERSION = 1;
@@ -49,7 +53,9 @@ export const DEFAULT_PERSISTED_STATE: PersistedPlayerState = {
     cameraMode: 'cockpit',
     audioMuted: false,
     audioVolume: 0.65,
-    autoTimeCycle: false,
+    autoTimeCycle: true,
+    timeScale: 1,
+    autoWeatherCycle: false,
     touchControlsOverride: 'auto',
     graphicsQuality: 'high',
   },
@@ -210,6 +216,13 @@ export async function loadPlayerState(): Promise<PersistedPlayerState> {
           settings: {
             ...DEFAULT_PERSISTED_STATE.settings,
             ...(result.settings ?? {}),
+            weather: normalizeWeatherType(result.settings?.weather),
+            graphicsQuality: normalizeGraphicsQuality(result.settings?.graphicsQuality),
+            timeScale:
+              typeof result.settings?.timeScale === 'number' && Number.isFinite(result.settings.timeScale)
+                ? result.settings.timeScale
+                : 1,
+            autoWeatherCycle: Boolean(result.settings?.autoWeatherCycle),
           },
         });
       };

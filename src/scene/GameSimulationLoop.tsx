@@ -31,6 +31,9 @@ import { TireTrackSystem, type TireTrackHandle } from './TireTrackSystem';
 import { WinchAndRecoveryVisuals, type WinchVisualsHandle } from './WinchAndRecoveryVisuals';
 import { TrafficAndNpcSystem, type TrafficAndNpcHandle } from './TrafficAndNpcSystem';
 import { detectSoftwareGl } from './detectSoftwareGl';
+import { getGraphicsPreset } from './graphicsConfig';
+import { WATERFALL_ANCHOR } from './VillageValleyWorld';
+import { weatherRuntime } from '../world/weatherSystem';
 import { multiplayerClient } from '../network/multiplayerClient';
 import { useMultiplayerStore } from '../store/useMultiplayerStore';
 
@@ -83,6 +86,7 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
   const geoTickRef = useRef(0);
   const hasPrevPosRef = useRef(false);
   const mudAccumRef = useRef(0);
+  const lastSuspensionThumpRef = useRef(-10);
 
   // Live Rear-View Mirror RenderTarget (GPU-only, 256x96, horizontally mirrored)
   const { mirrorRT, mirrorCam } = useMemo(() => {
@@ -350,10 +354,12 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
         simRef.current?.repairComponent(serviceCommand.component);
       } else if (serviceCommand.type === 'wash_only') {
         simRef.current?.washVehicle();
+        jeepRef.current?.washVehicle();
       } else if (serviceCommand.type === 'full_service') {
         inputManager.setTouchHandbrake(false);
         inputManager.requestDirectGear(1);
         simRef.current?.fullServiceWithFuel(serviceCommand.refuelToFull ?? true);
+        jeepRef.current?.washVehicle();
         window.dispatchEvent(new Event('mudlands:flush-save'));
       }
     }
@@ -666,7 +672,7 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
     }
 
     const input = inputManager.sample(dt);
-    const rainWetness = state.weather === 'rain' ? 0.85 : state.weather === 'mist' ? 0.25 : 0;
+    const rainWetness = weatherRuntime.wetness;
 
     // 1. Step modular Rapier physics (including Phase 12 tyre pressure & physical winch)
     const frame = simRef.current.step(
@@ -687,6 +693,37 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
       }
     );
 
+    // Detect driving through filled rainwater puddles for dramatic water-spray plumes
+    const curOrigin = simRef.current.getWorldOrigin();
+    const nearMud01 = Math.abs(curOrigin.x) < 1 && Math.abs(curOrigin.z) < 1;
+    let inPuddle = false;
+    if (nearMud01 && weatherRuntime.puddleFill > 0.14) {
+      const vx = frame.position.x;
+      const vz = frame.position.z;
+      const puddles = propsLayout.puddles;
+      for (let i = 0; i < puddles.length; i++) {
+        const p = puddles[i];
+        const dx = vx - p.x;
+        const dz = vz - p.z;
+        const maxR = Math.max(p.rx, p.rz) + 1.3;
+        if (dx * dx + dz * dz <= maxR * maxR) {
+          inPuddle = true;
+          break;
+        }
+      }
+    }
+
+    // Tactile suspension impact thump on heavy bumps, potholes & landings
+    if (
+      Math.abs(frame.verticalAccelMs2) > 9.5 &&
+      elapsed - lastSuspensionThumpRef.current > 0.24 &&
+      frame.wheels.some((w) => w.isGrounded)
+    ) {
+      lastSuspensionThumpRef.current = elapsed;
+      const impactIntensity = Math.min(1, (Math.abs(frame.verticalAccelMs2) - 8) / 14);
+      soundEngine.playSuspensionThump(impactIntensity);
+    }
+
     // 2. Sync detailed 3D Jeep exterior, cockpit gauges/controls/stereo, windshield rain/wipers & particles
     const jeepOut = jeepRef.current?.syncFromPhysics({
       frame,
@@ -701,6 +738,7 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
       musicVolume: state.musicVolume,
       audioMuted: state.audioMuted,
       highBeamOn: state.highBeamOn,
+      inPuddle,
     }) ?? { wiperSpeed: 0 };
 
     // 2B. Sync 3D steel winch cable, anchor indicator & dynamic towable 4x4 pickup
@@ -849,14 +887,16 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
         }
       }
 
-      // Live Rear-View Mirror RenderTarget (every 3rd frame on medium/high hardware WebGL)
-      const useMirror = !isSoftwareGl && state.graphicsQuality !== 'low' && !activeVehicleCfg.isBike;
+      // Live Rear-View Mirror RenderTarget scaled cleanly by 5-tier Graphics Preset
+      const gfxPreset = getGraphicsPreset(state.graphicsQuality);
+      const useMirror = !isSoftwareGl && gfxPreset.mirrorEnabled && !activeVehicleCfg.isBike;
       if (useMirror) {
         if (!mirrorBoundRef.current) {
           jeepRef.current?.setRearMirrorTexture(mirrorRT.texture);
           mirrorBoundRef.current = true;
         }
-        mirrorFrameCountRef.current = (mirrorFrameCountRef.current + 1) % 3;
+        const mirrorEveryN = Math.max(1, gfxPreset.mirrorUpdateEveryNFrames);
+        mirrorFrameCountRef.current = (mirrorFrameCountRef.current + 1) % mirrorEveryN;
         if (mirrorFrameCountRef.current === 0) {
           _mirrorPos.set(0, 1.26, 2.02).applyQuaternion(frame.quaternion).add(frame.position);
           _mirrorTarget.set(0, 1.04, 24).applyQuaternion(frame.quaternion).add(frame.position);
@@ -1020,6 +1060,22 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
     else if (wa.right > state.rightWindowTarget) wa.right = Math.max(state.rightWindowTarget, wa.right - winStep);
     state.setWindowPositions(wa.left, wa.right);
 
+    // Compute acoustic proximity to Western Ghats waterfall, monsoon creek & village square
+    let riverWaterfallProximity = 0;
+    let villageProximity = 0.25;
+    if (inMud01Origin) {
+      const wfDist = Math.hypot(
+        frame.position.x - WATERFALL_ANCHOR[0],
+        frame.position.z - WATERFALL_ANCHOR[2]
+      );
+      const wfProx = Math.max(0, 1 - wfDist / 72);
+      const creekDist = Math.abs(frame.position.z - -102);
+      const creekProx = Math.max(0, 1 - creekDist / 42) * 0.65;
+      riverWaterfallProximity = Math.max(wfProx, creekProx);
+      const vilDist = Math.hypot(frame.position.x, frame.position.z + 8);
+      villageProximity = Math.max(0, 1 - vilDist / 95);
+    }
+
     soundEngine.update({
       rpm: frame.telemetry.rpm,
       maxRpm: frame.telemetry.maxRpm,
@@ -1029,6 +1085,11 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
       slipRatio: avgSlip,
       mudSinkage: frame.telemetry.mudSinkage,
       weather: state.weather,
+      rainIntensity: weatherRuntime.rainIntensity,
+      windStrength: weatherRuntime.windStrength,
+      timeOfDay: state.timeOfDay,
+      riverWaterfallProximity,
+      villageProximity,
       engineActive,
       inCockpit,
       wiperSpeed: jeepOut.wiperSpeed,

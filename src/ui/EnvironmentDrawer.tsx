@@ -1,7 +1,28 @@
-import { X, Sun, CloudFog, CloudRain, Volume2, VolumeX, MapPin, Lock, Check } from 'lucide-react';
+import {
+  X,
+  Sun,
+  Cloud,
+  CloudDrizzle,
+  CloudFog,
+  CloudRain,
+  CloudLightning,
+  Sunrise,
+  Volume2,
+  VolumeX,
+  MapPin,
+  Lock,
+  Check,
+  Sparkles,
+} from 'lucide-react';
 import { useGameStore } from '../store/useGameStore';
 import { MUD01_LANDMARKS, REGION_LIST } from '../world/regions';
-import type { CameraMode, GraphicsQuality, WeatherType } from '../types/game';
+import { WEATHER_PROFILES } from '../world/weatherSystem';
+import {
+  ALL_GRAPHICS_QUALITIES,
+  GRAPHICS_PRESETS,
+  detectRecommendedGraphicsQuality,
+} from '../scene/graphicsConfig';
+import type { CameraMode, WeatherType } from '../types/game';
 
 function formatHour(hour: number): string {
   const h = Math.floor(hour) % 24;
@@ -19,8 +40,12 @@ export function EnvironmentDrawer() {
   const setTimeOfDay = useGameStore((s) => s.setTimeOfDay);
   const autoTimeCycle = useGameStore((s) => s.autoTimeCycle);
   const setAutoTimeCycle = useGameStore((s) => s.setAutoTimeCycle);
+  const timeScale = useGameStore((s) => s.timeScale);
+  const setTimeScale = useGameStore((s) => s.setTimeScale);
   const weather = useGameStore((s) => s.weather);
   const setWeather = useGameStore((s) => s.setWeather);
+  const autoWeatherCycle = useGameStore((s) => s.autoWeatherCycle);
+  const setAutoWeatherCycle = useGameStore((s) => s.setAutoWeatherCycle);
   const cameraMode = useGameStore((s) => s.cameraMode);
   const setCameraMode = useGameStore((s) => s.setCameraMode);
   const graphicsQuality = useGameStore((s) => s.graphicsQuality);
@@ -45,27 +70,32 @@ export function EnvironmentDrawer() {
 
   const weatherOptions: Array<{ id: WeatherType; label: string; icon: typeof Sun }> = [
     { id: 'clear', label: 'Clear', icon: Sun },
-    { id: 'mist', label: 'Valley Mist', icon: CloudFog },
-    { id: 'rain', label: 'Monsoon Rain', icon: CloudRain },
+    { id: 'cloudy', label: 'Cloudy', icon: Cloud },
+    { id: 'light_rain', label: 'Light Rain', icon: CloudDrizzle },
+    { id: 'heavy_rain', label: 'Monsoon', icon: CloudRain },
+    { id: 'thunderstorm', label: 'Storm', icon: CloudLightning },
+    { id: 'morning_fog', label: 'Morning Fog', icon: Sunrise },
+    { id: 'mountain_mist', label: 'Ghats Mist', icon: CloudFog },
   ];
 
   const timePresets = [
-    { label: 'Dawn', hour: 6.4 },
-    { label: 'Midday', hour: 11.5 },
-    { label: 'Dusk', hour: 17.8 },
-    { label: 'Night', hour: 21.5 },
+    { label: 'Dawn', hour: 6.2 },
+    { label: 'Morning', hour: 8.5 },
+    { label: 'Midday', hour: 12.2 },
+    { label: 'Golden Hr', hour: 17.4 },
+    { label: 'Dusk', hour: 18.6 },
+    { label: 'Night', hour: 22.0 },
   ];
+
+  const timeScales = [0.5, 1, 2, 5, 10] as const;
 
   const cameraOptions: Array<{ id: CameraMode; label: string }> = [
     { id: 'cockpit', label: '1 · Driver Cockpit' },
     { id: 'chase', label: '2 · Third-Person View' },
   ];
 
-  const qualityOptions: Array<{ id: GraphicsQuality; label: string }> = [
-    { id: 'low', label: 'Low' },
-    { id: 'medium', label: 'Medium' },
-    { id: 'high', label: 'High' },
-  ];
+  const activeWeatherProfile = WEATHER_PROFILES[weather] ?? WEATHER_PROFILES.clear;
+  const activeGfxPreset = GRAPHICS_PRESETS[graphicsQuality] ?? GRAPHICS_PRESETS.high;
 
   return (
     <div className="fixed top-16 right-4 z-30 w-[min(390px,calc(100vw-2rem))] max-h-[calc(100vh-11rem)] overflow-y-auto bg-[#13161b]/95 border border-white/12 rounded-md text-zinc-100 shadow-2xl">
@@ -89,13 +119,13 @@ export function EnvironmentDrawer() {
       {/* Atmosphere & Settings Tab */}
       {activePanel === 'environment' && (
         <div className="p-4 space-y-5">
-          {/* Weather Selection */}
+          {/* Weather Selection (7 Dynamic Kerala Weather Conditions) */}
           <div>
             <div className="flex items-center justify-between text-xs text-zinc-400 mb-2">
-              <span>Weather Conditions</span>
-              <span className="text-zinc-300">Alters soil, mud & glass</span>
+              <span>Kerala Weather System</span>
+              <span className="text-orange-400 font-medium">{activeWeatherProfile.label}</span>
             </div>
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
               {weatherOptions.map((opt) => {
                 const Icon = opt.icon;
                 const active = weather === opt.id;
@@ -104,7 +134,7 @@ export function EnvironmentDrawer() {
                     key={opt.id}
                     type="button"
                     onClick={() => setWeather(opt.id)}
-                    className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded text-xs font-medium border transition-colors whitespace-nowrap ${
+                    className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded text-[11px] font-medium border transition-colors whitespace-nowrap ${
                       active
                         ? 'bg-orange-500 text-zinc-950 border-orange-400 font-semibold'
                         : 'bg-[#1b1f26] text-zinc-300 border-white/10 hover:border-white/25'
@@ -116,6 +146,18 @@ export function EnvironmentDrawer() {
                 );
               })}
             </div>
+            <p className="mt-2 text-[11px] text-zinc-400 leading-relaxed">
+              {activeWeatherProfile.description}
+            </p>
+            <label className="mt-2.5 flex items-center justify-between text-xs text-zinc-300 cursor-pointer">
+              <span>Dynamic Auto Weather Transitions</span>
+              <input
+                type="checkbox"
+                checked={autoWeatherCycle}
+                onChange={(e) => setAutoWeatherCycle(e.target.checked)}
+                className="accent-orange-500 w-4 h-4"
+              />
+            </label>
           </div>
 
           {/* Time of Day */}
@@ -135,7 +177,7 @@ export function EnvironmentDrawer() {
               onChange={(e) => setTimeOfDay(parseFloat(e.target.value))}
               className="mud-slider w-full"
             />
-            <div className="grid grid-cols-4 gap-1.5 mt-2.5">
+            <div className="grid grid-cols-3 gap-1.5 mt-2.5">
               {timePresets.map((p) => (
                 <button
                   key={p.label}
@@ -156,6 +198,30 @@ export function EnvironmentDrawer() {
                 className="accent-orange-500 w-4 h-4"
               />
             </label>
+            {autoTimeCycle && (
+              <div className="mt-2.5">
+                <div className="flex items-center justify-between text-[11px] text-zinc-400 mb-1.5">
+                  <span>Cycle Time Scale</span>
+                  <span className="font-mono text-zinc-200">{timeScale}x</span>
+                </div>
+                <div className="grid grid-cols-5 gap-1">
+                  {timeScales.map((sc) => (
+                    <button
+                      key={sc}
+                      type="button"
+                      onClick={() => setTimeScale(sc)}
+                      className={`py-1 rounded text-[11px] font-mono border transition-colors ${
+                        Math.abs(timeScale - sc) < 0.01
+                          ? 'bg-orange-500 text-zinc-950 border-orange-400 font-semibold'
+                          : 'bg-[#1b1f26] text-zinc-300 border-white/10 hover:border-white/25'
+                      }`}
+                    >
+                      {sc}x
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Strictly Two Primary Camera Modes */}
@@ -182,28 +248,38 @@ export function EnvironmentDrawer() {
             </div>
           </div>
 
-          {/* Graphics Quality Profile */}
+          {/* 5-Tier Graphics Quality Profile */}
           <div className="pt-4 border-t border-white/10">
             <div className="flex items-center justify-between text-xs mb-2">
               <span className="text-zinc-400">Graphics & Performance</span>
-              <span className="text-zinc-500">Shadows, DPR & Mirror</span>
+              <button
+                type="button"
+                onClick={() => setGraphicsQuality(detectRecommendedGraphicsQuality().quality)}
+                className="inline-flex items-center gap-1 text-[11px] text-sky-400 hover:text-sky-300"
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>Auto-Detect</span>
+              </button>
             </div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {qualityOptions.map((q) => (
+            <div className="grid grid-cols-5 gap-1">
+              {ALL_GRAPHICS_QUALITIES.map((q) => (
                 <button
-                  key={q.id}
+                  key={q}
                   type="button"
-                  onClick={() => setGraphicsQuality(q.id)}
-                  className={`py-1.5 px-2 rounded text-xs font-medium border transition-colors ${
-                    graphicsQuality === q.id
+                  onClick={() => setGraphicsQuality(q)}
+                  className={`py-1.5 px-1 rounded text-[11px] font-medium border transition-colors ${
+                    graphicsQuality === q
                       ? 'bg-orange-500 text-zinc-950 border-orange-400 font-semibold'
                       : 'bg-[#1b1f26] text-zinc-300 border-white/10 hover:border-white/25'
                   }`}
                 >
-                  {q.label}
+                  {GRAPHICS_PRESETS[q].shortLabel}
                 </button>
               ))}
             </div>
+            <p className="mt-1.5 text-[11px] text-zinc-500">
+              {activeGfxPreset.label}: {activeGfxPreset.targetNote}
+            </p>
           </div>
 
           {/* Audio Controls */}

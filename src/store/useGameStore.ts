@@ -24,6 +24,11 @@ import {
   type WinchMountPoint,
   type WiperMode,
 } from '../types/game';
+import {
+  isRainyWeather,
+  normalizeGraphicsQuality,
+  normalizeWeatherType,
+} from '../world/weatherSystem';
 import { STARTING_MONEY_INR } from '../storage/indexedDb';
 import { getVehicleConfigById, STARTER_UNLOCKED_VEHICLE_IDS } from '../physics/vehicleConfig';
 import { getLevelFromXp, getMissionById } from '../world/missions';
@@ -143,7 +148,9 @@ interface GameState {
   // Environment, graphics & camera controls
   timeOfDay: number; // 0..24 hours
   autoTimeCycle: boolean;
+  timeScale: number; // 0.5x .. 10x configurable day/night speed
   weather: WeatherType;
+  autoWeatherCycle: boolean;
   cameraMode: CameraMode;
   chaseZoom: number; // 4.8m .. 12.5m adjustable third-person zoom
   graphicsQuality: GraphicsQuality;
@@ -258,7 +265,9 @@ interface GameState {
   setPhysicsReady: (ready: boolean) => void;
   setTimeOfDay: (hour: number) => void;
   setAutoTimeCycle: (enabled: boolean) => void;
+  setTimeScale: (scale: number) => void;
   setWeather: (weather: WeatherType) => void;
+  setAutoWeatherCycle: (enabled: boolean) => void;
   setCameraMode: (mode: CameraMode) => void;
   cycleCameraMode: () => void;
   adjustChaseZoom: (delta: number) => void;
@@ -444,6 +453,8 @@ interface GameState {
     audioMuted: boolean;
     audioVolume: number;
     autoTimeCycle: boolean;
+    timeScale?: number;
+    autoWeatherCycle?: boolean;
     touchControlsOverride: 'auto' | 'on' | 'off';
     graphicsQuality?: GraphicsQuality;
     lastPosition: [number, number, number] | null;
@@ -623,8 +634,10 @@ export const useGameStore = create<GameState>((set, get) => ({
   activeVehicleId: 'malabar-4x4-mk1',
 
   timeOfDay: 10.4,
-  autoTimeCycle: false,
+  autoTimeCycle: true,
+  timeScale: 1,
   weather: 'clear',
+  autoWeatherCycle: false,
   cameraMode: 'cockpit',
   chaseZoom: 7.4,
   graphicsQuality: 'high',
@@ -751,12 +764,34 @@ export const useGameStore = create<GameState>((set, get) => ({
       return { timeOfDay: normalized, headlightsOn: autoLights };
     }),
   setAutoTimeCycle: (enabled) => set({ autoTimeCycle: enabled }),
-  setWeather: (weather) =>
-    set((s) => ({
-      weather,
-      // Auto-engage intermittent wipers when monsoon rain starts if currently off
-      wiperMode: weather === 'rain' && s.wiperMode === 0 ? 2 : s.wiperMode,
-    })),
+  setTimeScale: (scale) =>
+    set({ timeScale: Math.max(0.25, Math.min(10, Number.isFinite(scale) ? scale : 1)) }),
+  setWeather: (rawWeather) =>
+    set((s) => {
+      const weather = normalizeWeatherType(rawWeather);
+      const rainy = isRainyWeather(weather);
+      const autoWiper: WiperMode =
+        weather === 'thunderstorm'
+          ? 3
+          : weather === 'heavy_rain'
+            ? 2
+            : weather === 'light_rain'
+              ? 1
+              : s.wiperMode;
+      const autoLights =
+        !s.manualHeadlightOverride &&
+        (weather === 'thunderstorm' || weather === 'heavy_rain' || weather === 'mountain_mist')
+          ? true
+          : !s.manualHeadlightOverride
+            ? s.timeOfDay < 6.3 || s.timeOfDay > 18.2
+            : s.headlightsOn;
+      return {
+        weather,
+        wiperMode: rainy && s.wiperMode === 0 ? autoWiper : s.wiperMode,
+        headlightsOn: autoLights,
+      };
+    }),
+  setAutoWeatherCycle: (enabled) => set({ autoWeatherCycle: enabled }),
   setCameraMode: (cameraMode) =>
     set({
       cameraMode: normalizeSavedCamera(cameraMode),
@@ -1885,13 +1920,18 @@ export const useGameStore = create<GameState>((set, get) => ({
           ? Array.from(new Set(['kozhikode', ...data.discoveredDistricts]))
           : s.discoveredDistricts,
       timeOfDay: data.timeOfDay,
-      weather: data.weather,
+      weather: normalizeWeatherType(data.weather),
       cameraMode: normalizeSavedCamera(data.cameraMode),
       audioMuted: data.audioMuted,
       audioVolume: data.audioVolume,
       autoTimeCycle: data.autoTimeCycle,
+      timeScale:
+        typeof data.timeScale === 'number' && Number.isFinite(data.timeScale)
+          ? Math.max(0.25, Math.min(10, data.timeScale))
+          : 1,
+      autoWeatherCycle: Boolean(data.autoWeatherCycle),
       touchControlsOverride: data.touchControlsOverride,
-      graphicsQuality: data.graphicsQuality ?? 'high',
+      graphicsQuality: normalizeGraphicsQuality(data.graphicsQuality),
       headlightsOn: data.timeOfDay < 6.3 || data.timeOfDay > 18.2,
       tyrePressureTargetPsi: data.vehicleCondition?.tyrePressureTargetPsi ?? 30,
       hydratedVehicleCondition: data.vehicleCondition ?? null,

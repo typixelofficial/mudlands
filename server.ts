@@ -1749,11 +1749,17 @@ async function startServer() {
     }
   );
 
-  // -------- VITE DEV MIDDLEWARE / PRODUCTION STATIC --------
+  // -------- HTTP + VITE DEV MIDDLEWARE / PRODUCTION STATIC --------
+
+  const httpServer = http.createServer(app);
 
   if (!IS_PROD) {
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: hmrDisabled ? false : { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -1769,9 +1775,8 @@ async function startServer() {
     });
   }
 
-  // -------- HTTP + SMARTPHONE COMPANION JOYSTICK WEBSOCKET RELAY (/ws/controller) --------
+  // -------- SMARTPHONE COMPANION JOYSTICK WEBSOCKET RELAY (/ws/controller) --------
 
-  const httpServer = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
 
   interface ControllerRoom {

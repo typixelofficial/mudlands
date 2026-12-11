@@ -47,7 +47,13 @@ export interface ProductionVehicleModelProps {
   enableGameplaySystems?: boolean;
   /** Optional LOD hint for future distant traffic or low-end GPU toggle */
   lodMode?: 'high' | 'low';
+  /** Imperative live weather/mud state synced every frame from JeepModel (zero React re-renders) */
+  weatherVisualRef?: React.RefObject<{ wetness: number; bodyMud: number }>;
 }
+
+const _mudPaintTint = new THREE.Color('#4f321d');
+const _basePaintColor = new THREE.Color();
+const _blendedPaintColor = new THREE.Color();
 
 /**
  * Production GLB Vehicle Runtime Renderer:
@@ -87,10 +93,13 @@ export function ProductionVehicleModel({
   bikeMotionRef,
   enableGameplaySystems = false,
   lodMode = 'high',
+  weatherVisualRef,
 }: ProductionVehicleModelProps) {
   const [rig, setRig] = useState<PreparedVehicleRig | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const rigRef = useRef<PreparedVehicleRig | null>(null);
+  const paintBaseRef = useRef({ hex: paintHex, roughness: paintRoughness, metalness: paintMetalness });
+  paintBaseRef.current = { hex: paintHex, roughness: paintRoughness, metalness: paintMetalness };
   const leftWindowOpen = useGameStore((s) => s.leftWindowOpen);
   const rightWindowOpen = useGameStore((s) => s.rightWindowOpen);
 
@@ -227,6 +236,43 @@ export function ProductionVehicleModel({
       }
       if (active.bikeRearWheelNode) {
         active.bikeRearWheelNode.rotation.x = -spin;
+      }
+    }
+
+    // 4. Dynamic wet bodywork clearcoat sheen & progressive Kerala mud coating (all 25 vehicles)
+    if (weatherVisualRef?.current && active.paintMaterials.length > 0) {
+      const { wetness, bodyMud } = weatherVisualRef.current;
+      const base = paintBaseRef.current;
+      _basePaintColor.set(base.hex);
+      _blendedPaintColor.copy(_basePaintColor).lerp(_mudPaintTint, bodyMud * 0.44);
+      // Wet paint looks slightly deeper & richer
+      if (wetness > 0.05) {
+        _blendedPaintColor.multiplyScalar(1 - wetness * 0.14);
+      }
+
+      const targetRoughness = THREE.MathUtils.clamp(
+        base.roughness + bodyMud * 0.42 - wetness * 0.22,
+        0.08,
+        0.92
+      );
+      const targetClearcoat =
+        lodMode === 'low'
+          ? 0.25 + wetness * 0.45
+          : THREE.MathUtils.clamp(0.92 + wetness * 0.08 - bodyMud * 0.48, 0.35, 1.0);
+      const targetClearcoatRough = THREE.MathUtils.clamp(
+        0.12 - wetness * 0.085 + bodyMud * 0.34,
+        0.03,
+        0.55
+      );
+      const targetEnv = 1.0 + wetness * 0.55 - bodyMud * 0.25;
+
+      for (let i = 0; i < active.paintMaterials.length; i++) {
+        const mat = active.paintMaterials[i];
+        mat.color.copy(_blendedPaintColor);
+        mat.roughness = targetRoughness;
+        mat.clearcoat = targetClearcoat;
+        mat.clearcoatRoughness = targetClearcoatRough;
+        mat.envMapIntensity = targetEnv;
       }
     }
   });

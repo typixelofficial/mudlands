@@ -22,7 +22,11 @@ import {
   importSaveBackupEnvelope,
 } from '../storage/cloudSaveMigration';
 import { soundEngine } from '../audio/soundEngine';
-import type { GraphicsQuality } from '../types/game';
+import {
+  ALL_GRAPHICS_QUALITIES,
+  GRAPHICS_PRESETS,
+  detectRecommendedGraphicsQuality,
+} from '../scene/graphicsConfig';
 
 interface PauseAndSettingsModalProps {
   onNavigateHome?: () => void;
@@ -382,25 +386,38 @@ export function PauseAndSettingsModal({
             {settingsTab === 'graphics' && (
               <div className="space-y-4">
                 <div className="bg-white/[0.03] border border-white/10 p-4 space-y-2.5">
-                  <p className="text-xs font-display font-medium tracking-[0.16em] uppercase text-zinc-200">
-                    Graphics Quality Preset
-                  </p>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(['low', 'medium', 'high'] as GraphicsQuality[]).map((q) => (
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-display font-medium tracking-[0.16em] uppercase text-zinc-200">
+                      Graphics Quality Preset (5 Tiers)
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setGraphicsQuality(detectRecommendedGraphicsQuality().quality)}
+                      className="text-[11px] font-mono text-[#38bdf8] hover:text-sky-300 cursor-pointer"
+                    >
+                      Auto-Detect
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {ALL_GRAPHICS_QUALITIES.map((q) => (
                       <button
                         key={q}
                         type="button"
                         onClick={() => setGraphicsQuality(q)}
-                        className={`py-2 text-xs font-display uppercase font-medium tracking-[0.16em] border transition-colors cursor-pointer ${
+                        className={`py-2 text-[11px] font-display uppercase font-medium tracking-[0.12em] border transition-colors cursor-pointer ${
                           graphicsQuality === q
                             ? 'bg-white text-zinc-950 border-white'
                             : 'bg-black/60 text-zinc-300 border-white/10 hover:border-white/30'
                         }`}
                       >
-                        {q}
+                        {GRAPHICS_PRESETS[q].shortLabel}
                       </button>
                     ))}
                   </div>
+                  <p className="text-[11px] text-zinc-400">
+                    {(GRAPHICS_PRESETS[graphicsQuality] ?? GRAPHICS_PRESETS.high).label}:{' '}
+                    {(GRAPHICS_PRESETS[graphicsQuality] ?? GRAPHICS_PRESETS.high).targetNote}
+                  </p>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

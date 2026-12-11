@@ -31,9 +31,16 @@ export type WiperMode = 0 | 1 | 2 | 3; // 0=Off, 1=Int, 2=Slow, 3=Fast
 
 export type IndicatorMode = 'off' | 'left' | 'right' | 'hazard';
 
-export type GraphicsQuality = 'low' | 'medium' | 'high';
+export type GraphicsQuality = 'very_low' | 'low' | 'medium' | 'high' | 'ultra';
 
-export type WeatherType = 'clear' | 'mist' | 'rain';
+export type WeatherType =
+  | 'clear'
+  | 'cloudy'
+  | 'light_rain'
+  | 'heavy_rain'
+  | 'thunderstorm'
+  | 'morning_fog'
+  | 'mountain_mist';
 
 export type RegionId = 'MUD-01' | 'MUD-02' | 'MUD-03' | 'MUD-04' | 'MUD-05';
 
@@ -393,6 +400,8 @@ export interface PersistedPlayerState {
     audioMuted: boolean;
     audioVolume: number;
     autoTimeCycle: boolean;
+    timeScale?: number;
+    autoWeatherCycle?: boolean;
     touchControlsOverride: 'auto' | 'on' | 'off';
     graphicsQuality?: GraphicsQuality;
   };

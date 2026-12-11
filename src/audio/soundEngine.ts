@@ -42,6 +42,18 @@ class SoundEngine {
   private hornFilter: BiquadFilterNode | null = null;
   private hornGain: GainNode | null = null;
 
+  // Environmental ambience layers (wind gusts, river/waterfall rush, dusk/night cicadas)
+  private windFilter: BiquadFilterNode | null = null;
+  private windGain: GainNode | null = null;
+  private waterAmbFilter: BiquadFilterNode | null = null;
+  private waterAmbGain: GainNode | null = null;
+  private insectOsc: OscillatorNode | null = null;
+  private insectLfo: OscillatorNode | null = null;
+  private insectGain: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+  private nextBirdChirpAt = 0;
+  private lastSuspensionThumpAt = 0;
+
   private initialized = false;
   private muted = false;
   private paused = false;
@@ -260,6 +272,65 @@ class SoundEngine {
     this.hornOscB = hornOscB;
     this.hornFilter = hornFilter;
     this.hornGain = hornGain;
+    this.noiseBuffer = noiseBuffer;
+
+    // 7. Ambient Monsoon Wind Gust Bed
+    const windSrc = ctx.createBufferSource();
+    windSrc.buffer = noiseBuffer;
+    windSrc.loop = true;
+    const windFilter = ctx.createBiquadFilter();
+    windFilter.type = 'bandpass';
+    windFilter.frequency.value = 340;
+    windFilter.Q.value = 1.4;
+    const windGain = ctx.createGain();
+    windGain.gain.value = 0;
+    windSrc.connect(windFilter);
+    windFilter.connect(windGain);
+    windGain.connect(master);
+    windSrc.start();
+    this.windFilter = windFilter;
+    this.windGain = windGain;
+
+    // 8. Proximity River & Western Ghats Waterfall Rushing Water
+    const waterSrc = ctx.createBufferSource();
+    waterSrc.buffer = noiseBuffer;
+    waterSrc.loop = true;
+    const waterAmbFilter = ctx.createBiquadFilter();
+    waterAmbFilter.type = 'bandpass';
+    waterAmbFilter.frequency.value = 720;
+    waterAmbFilter.Q.value = 0.7;
+    const waterAmbGain = ctx.createGain();
+    waterAmbGain.gain.value = 0;
+    waterSrc.connect(waterAmbFilter);
+    waterAmbFilter.connect(waterAmbGain);
+    waterAmbGain.connect(master);
+    waterSrc.start();
+    this.waterAmbFilter = waterAmbFilter;
+    this.waterAmbGain = waterAmbGain;
+
+    // 9. Dusk & Night Kerala Forest Insects (Cicadas / Crickets)
+    const insectOsc = ctx.createOscillator();
+    insectOsc.type = 'sine';
+    insectOsc.frequency.value = 4350;
+    const insectModGain = ctx.createGain();
+    insectModGain.gain.value = 0.5;
+    const insectLfo = ctx.createOscillator();
+    insectLfo.type = 'sine';
+    insectLfo.frequency.value = 16;
+    const insectLfoDepth = ctx.createGain();
+    insectLfoDepth.gain.value = 0.45;
+    insectLfo.connect(insectLfoDepth);
+    insectLfoDepth.connect(insectModGain.gain);
+    const insectGain = ctx.createGain();
+    insectGain.gain.value = 0;
+    insectOsc.connect(insectModGain);
+    insectModGain.connect(insectGain);
+    insectGain.connect(master);
+    insectOsc.start();
+    insectLfo.start();
+    this.insectOsc = insectOsc;
+    this.insectLfo = insectLfo;
+    this.insectGain = insectGain;
 
     this.initialized = true;
   }
@@ -368,6 +439,11 @@ class SoundEngine {
     slipRatio: number;
     mudSinkage: number;
     weather: WeatherType;
+    rainIntensity?: number;
+    windStrength?: number;
+    timeOfDay?: number;
+    riverWaterfallProximity?: number; // 0..1
+    villageProximity?: number; // 0..1
     engineActive?: boolean;
     inCockpit?: boolean;
     wiperSpeed?: number;
@@ -519,33 +595,173 @@ class SoundEngine {
     this.surfaceFilter?.Q.setTargetAtTime(targetQ, now, 0.08);
     this.surfaceGain?.gain.setTargetAtTime(Math.min(0.38, targetSurfGain * cabinDamp), now, 0.08);
 
-    // Exterior rain & road wind rush increases noticeably when side windows are rolled down!
-    const isRain = params.weather === 'rain';
-    const isMist = params.weather === 'mist';
+    // 7-Mode Weather Rainfall, Wind Gusts, River/Waterfall & Kerala Day/Night Ambience
+    const rainInt =
+      typeof params.rainIntensity === 'number'
+        ? Math.max(0, Math.min(1, params.rainIntensity))
+        : params.weather === 'thunderstorm'
+          ? 1.0
+          : params.weather === 'heavy_rain'
+            ? 0.86
+            : params.weather === 'light_rain'
+              ? 0.42
+              : 0;
+    const windStr =
+      typeof params.windStrength === 'number'
+        ? Math.max(0, Math.min(1, params.windStrength))
+        : rainInt > 0.7
+          ? 0.82
+          : 0.2;
+    const hour = params.timeOfDay ?? 10.5;
+    const isNightOrDusk = hour < 5.8 || hour > 18.2;
+    const isDaylight = hour >= 6.0 && hour <= 17.5;
+
     const windOpenRush = inCockpit ? winOpen * (0.018 + speedFactor * 0.075) : 0;
-    const extRainTarget = isRain
-      ? (inCockpit ? 0.055 + winOpen * 0.125 : 0.18) + windOpenRush
-      : isMist
-        ? 0.03 + windOpenRush
-        : 0.01 + windOpenRush;
-    const cabinRainTarget = isRain && inCockpit ? 0.14 * (1 - winOpen * 0.35) : 0;
+    const extRainTarget =
+      rainInt > 0.02
+        ? (inCockpit ? (0.032 + winOpen * 0.13) * rainInt : (0.055 + 0.18 * rainInt)) + windOpenRush
+        : 0.008 + windOpenRush;
+    const cabinRainTarget =
+      rainInt > 0.02 && inCockpit ? (0.045 + 0.125 * rainInt) * (1 - winOpen * 0.32) : 0;
 
     this.rainFilter?.frequency.setTargetAtTime(
-      isRain ? (inCockpit ? 780 + winOpen * 460 : 1250) : 620 + winOpen * 420,
+      rainInt > 0.05
+        ? inCockpit
+          ? 680 + rainInt * 320 + winOpen * 460
+          : 980 + rainInt * 540
+        : 600 + winOpen * 420,
       now,
       0.16
     );
     this.rainGain?.gain.setTargetAtTime(extRainTarget, now, 0.18);
 
-    this.cabinRainFilter?.frequency.setTargetAtTime(540 + speedFactor * 160, now, 0.18);
+    this.cabinRainFilter?.frequency.setTargetAtTime(480 + rainInt * 140 + speedFactor * 150, now, 0.18);
     this.cabinRainGain?.gain.setTargetAtTime(cabinRainTarget, now, 0.2);
+
+    // Monsoon wind gusts modulated by weather wind + speed + cabin isolation
+    const windGustWave = 0.75 + 0.25 * Math.sin(now * 0.65);
+    const windTarget =
+      (windStr * 0.075 * windGustWave + speedFactor * 0.035) * (inCockpit ? 0.32 + winOpen * 0.68 : 1.0);
+    this.windFilter?.frequency.setTargetAtTime(240 + windStr * 420 + speedFactor * 260, now, 0.22);
+    this.windGain?.gain.setTargetAtTime(Math.min(0.14, windTarget), now, 0.22);
+
+    // Proximity river & Western Ghats cliff waterfall rushing water
+    const waterProx = Math.max(0, Math.min(1, params.riverWaterfallProximity ?? 0));
+    const waterVol = waterProx * 0.14 * (inCockpit ? 0.42 + winOpen * 0.58 : 1.0);
+    this.waterAmbFilter?.frequency.setTargetAtTime(520 + waterProx * 460, now, 0.18);
+    this.waterAmbGain?.gain.setTargetAtTime(waterVol, now, 0.2);
+
+    // Dusk & night forest cicadas/crickets (quiet during heavy downpour)
+    const insectTarget =
+      isNightOrDusk && rainInt < 0.55
+        ? 0.011 * (1 - rainInt * 1.4) * (inCockpit ? 0.22 + winOpen * 0.78 : 1.0)
+        : 0;
+    this.insectOsc?.frequency.setTargetAtTime(4180 + Math.sin(now * 0.8) * 240, now, 0.15);
+    this.insectLfo?.frequency.setTargetAtTime(14 + Math.sin(now * 0.35) * 4, now, 0.2);
+    this.insectGain?.gain.setTargetAtTime(Math.max(0, insectTarget), now, 0.3);
+
+    // Subtle morning/daytime Kerala birdsong in clear, cloudy, or morning fog conditions
+    if (isDaylight && rainInt < 0.22 && params.speedKmh < 42 && now >= this.nextBirdChirpAt) {
+      this.nextBirdChirpAt = now + 4.5 + Math.random() * 6.5;
+      this.playTropicalBirdChirp(inCockpit ? 0.32 + winOpen * 0.65 : 0.85);
+    }
 
     // Subtle windshield wiper rubber-on-glass sweep when active (most audible in cockpit)
     const wSpd = Math.min(4, Math.abs(params.wiperSpeed ?? 0));
     const wiperTarget =
       wSpd > 0.35 ? Math.min(0.055, (wSpd - 0.35) * 0.018) * (inCockpit ? 1.0 : 0.22) : 0;
-    this.wiperFilter?.frequency.setTargetAtTime(isRain ? 460 + wSpd * 80 : 680 + wSpd * 95, now, 0.05);
+    this.wiperFilter?.frequency.setTargetAtTime(
+      rainInt > 0.15 ? 460 + wSpd * 80 : 680 + wSpd * 95,
+      now,
+      0.05
+    );
     this.wiperGain?.gain.setTargetAtTime(wiperTarget, now, 0.04);
+  }
+
+  /**
+   * Realistic distance-attenuated rolling monsoon thunder synced with lightning flashes.
+   * Close strikes crack sharply before rolling into deep low-frequency valley echo.
+   */
+  triggerThunder(distanceM = 420): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.paused) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const closeness = Math.max(0.18, Math.min(1, 1 - distanceM / 1350));
+    const duration = 2.2 + (1 - closeness) * 2.2;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.loop = true;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(160 + closeness * 720, now);
+    filter.frequency.exponentialRampToValueAtTime(58, now + duration);
+    filter.Q.value = 1.2;
+
+    const gain = this.ctx.createGain();
+    const peak = 0.14 + closeness * 0.34;
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.06);
+    gain.gain.exponentialRampToValueAtTime(peak * 0.45, now + 0.42);
+    // Rolling valley rumble re-swell
+    gain.gain.linearRampToValueAtTime(peak * 0.62, now + 0.85);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+
+    src.start(now);
+    src.stop(now + duration + 0.05);
+  }
+
+  /** Heavy chassis/coil-over suspension thump on rough ruts, potholes, or landings */
+  playSuspensionThump(intensity = 0.6): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.paused) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastSuspensionThumpAt < 0.22) return;
+    this.lastSuspensionThumpAt = now;
+
+    const clamped = Math.max(0.15, Math.min(1, intensity));
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(92 + clamped * 45, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.15);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.16 * clamped, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.2);
+  }
+
+  /** Soft procedural daytime Kerala tropical bird call (koel / whistling thrush inspired) */
+  private playTropicalBirdChirp(scale = 0.7): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.paused) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    const base = 1750 + Math.random() * 900;
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.28, now + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.94, now + 0.22);
+
+    const vol = 0.018 * Math.max(0.1, Math.min(1, scale));
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(vol, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.28);
   }
 
   /** Realistic electric power-window motor hum when opening/closing door glass */

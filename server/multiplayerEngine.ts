@@ -416,7 +416,7 @@ export class MudlandsMultiplayerEngine {
         name: 'Wayanad – Thamarassery Ghat Convoy',
         regionKey: 'kerala_wayanad_ghats',
         maxPlayers: 12,
-        weather: 'mist',
+        weather: 'mountain_mist',
         timeOfDay: 8.2,
       },
       {
@@ -1242,8 +1242,21 @@ export class MudlandsMultiplayerEngine {
         const regionKey: MultiplayerRegionKey = regionValid
           ? (body.regionKey as MultiplayerRegionKey)
           : 'mud01_valley';
+        const rawWeather = String(body.weather || 'clear');
         const weather: WeatherType =
-          body.weather === 'rain' || body.weather === 'mist' ? body.weather : 'clear';
+          rawWeather === 'rain'
+            ? 'heavy_rain'
+            : rawWeather === 'mist'
+              ? 'mountain_mist'
+              : rawWeather === 'clear' ||
+                  rawWeather === 'cloudy' ||
+                  rawWeather === 'light_rain' ||
+                  rawWeather === 'heavy_rain' ||
+                  rawWeather === 'thunderstorm' ||
+                  rawWeather === 'morning_fog' ||
+                  rawWeather === 'mountain_mist'
+                ? (rawWeather as WeatherType)
+                : 'clear';
         const timeOfDay = isFiniteNum(body.timeOfDay)
           ? Math.max(0, Math.min(23.9, body.timeOfDay))
           : 10.5;

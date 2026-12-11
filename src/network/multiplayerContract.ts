@@ -1,4 +1,4 @@
-import type { RegionId, DrivetrainMode, SurfaceType } from '../types/game';
+import type { RegionId, DrivetrainMode, SurfaceType, WeatherType } from '../types/game';
 
 /**
  * Backend-ready contracts for future MUDLANDS authoritative multiplayer & account services.
@@ -21,7 +21,7 @@ export interface ConvoySession {
   hostAccountId: string;
   maxDrivers: number;
   activeDrivers: number;
-  weatherSync: 'clear' | 'mist' | 'rain';
+  weatherSync: WeatherType;
   timeOfDaySync: number;
   isPrivate: boolean;
 }

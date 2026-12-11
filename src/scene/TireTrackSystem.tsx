@@ -3,13 +3,16 @@ import * as THREE from 'three';
 import type { VehicleFrameState } from '../physics/rapierVehicle';
 import { SURFACE_PROFILES } from '../physics/surfacePhysics';
 import { getTerrainHeight } from '../world/terrain';
+import { weatherRuntime } from '../world/weatherSystem';
+import { useGameStore } from '../store/useGameStore';
+import { getGraphicsPreset } from './graphicsConfig';
 
 export interface TireTrackHandle {
   recordFromPhysics: (frame: VehicleFrameState) => void;
   clear: () => void;
 }
 
-const MAX_TRACK_STAMPS = 440;
+const MAX_TRACK_STAMPS = 680;
 const MIN_STAMP_SPACING_SQ = 0.42 * 0.42;
 
 const _dummy = new THREE.Object3D();
@@ -27,6 +30,7 @@ const _color = new THREE.Color();
  */
 export const TireTrackSystem = forwardRef<TireTrackHandle>(function TireTrackSystem(_, ref) {
   const meshRef = useRef<THREE.InstancedMesh>(null);
+  const trackMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const cursorRef = useRef(0);
   const lastWheelPosRef = useRef<[THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3]>([
     new THREE.Vector3(9999, 0, 9999),
@@ -101,13 +105,25 @@ export const TireTrackSystem = forwardRef<TireTrackHandle>(function TireTrackSys
       const mesh = meshRef.current;
       if (!mesh || frame.speedMs < 0.25) return;
 
+      const activeBudget = Math.min(
+        MAX_TRACK_STAMPS,
+        getGraphicsPreset(useGameStore.getState().graphicsQuality).tireTrackMaxStamps
+      );
+      const wet = weatherRuntime.wetness;
+      if (trackMatRef.current) {
+        trackMatRef.current.roughness = THREE.MathUtils.lerp(0.86, 0.16, wet);
+        trackMatRef.current.metalness = THREE.MathUtils.lerp(0.04, 0.28, wet);
+        trackMatRef.current.opacity = THREE.MathUtils.lerp(0.74, 0.88, wet);
+      }
+
       let updated = false;
 
       for (let i = 0; i < 4; i++) {
         const w = frame.wheels[i];
         const profile = SURFACE_PROFILES[w.surface];
+        const leavesWetTrack = profile.leavesTrack || (w.surface === 'wet_asphalt' && wet > 0.45);
 
-        if (!w.isGrounded || !profile.leavesTrack) {
+        if (!w.isGrounded || !leavesWetTrack) {
           hasPrevRef.current[i] = false;
           continue;
         }
@@ -160,21 +176,21 @@ export const TireTrackSystem = forwardRef<TireTrackHandle>(function TireTrackSys
         _rotMat.makeBasis(_right, _normal, _dir);
 
         const idx = cursorRef.current;
-        cursorRef.current = (cursorRef.current + 1) % MAX_TRACK_STAMPS;
+        cursorRef.current = (cursorRef.current + 1) % activeBudget;
 
         _dummy.position.set(mx, groundY + 0.032, mz);
         _dummy.quaternion.setFromRotationMatrix(_rotMat);
         // Width matches 0.31m tyre + slight mud splay when sunk
-        const width = 0.32 + w.mudDepth * 0.45;
+        const width = 0.32 + w.mudDepth * 0.48;
         _dummy.scale.set(width, 1, Math.min(1.15, segLen * 1.18));
         _dummy.updateMatrix();
 
         mesh.setMatrixAt(idx, _dummy.matrix);
-        _color.set(profile.trackColorHex);
-        // Darken track slightly under high wheel slip / deep mud churn
-        if (w.mudDepth > 0.08 || w.slipRatio > 0.35) {
-          _color.multiplyScalar(0.78);
-        }
+        _color.set(w.surface === 'wet_asphalt' ? '#1c2026' : profile.trackColorHex);
+        // Darken track under high wheel slip, deep mud churn, or soaking rain
+        const darken =
+          (w.mudDepth > 0.08 || w.slipRatio > 0.35 ? 0.76 : 1.0) * (1 - wet * 0.22);
+        _color.multiplyScalar(darken);
         mesh.setColorAt(idx, _color);
 
         prev.copy(w.worldContact);
@@ -211,6 +227,7 @@ export const TireTrackSystem = forwardRef<TireTrackHandle>(function TireTrackSys
       renderOrder={2}
     >
       <meshStandardMaterial
+        ref={trackMatRef}
         alphaMap={trackTex}
         transparent
         opacity={0.78}
