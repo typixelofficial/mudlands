@@ -12,20 +12,24 @@ import { MusicPlayerWidget } from './ui/MusicPlayerWidget';
 import { InGamePhoneModal } from './ui/InGamePhoneModal';
 import { MissionsAndCareerModal } from './ui/MissionsAndCareerModal';
 import { KeralaFullMapModal } from './ui/KeralaFullMapModal';
+import { VehicleInfotainmentModal } from './ui/VehicleInfotainmentModal';
 import { OfficialWebsite } from './website/OfficialWebsite';
 import { LegalPages } from './website/LegalPages';
 import { AdminDashboard } from './website/AdminDashboard';
+import { CinematicOpeningScreen } from './garage/CinematicOpeningScreen';
 import {
   GameGarageScreen,
   type GarageTopTab,
   type PlayLaunchIntent,
 } from './garage/GameGarageScreen';
 import { MainGameMenu } from './garage/MainGameMenu';
+import { SmartphoneControllerPage } from './controller/SmartphoneControllerPage';
 import { useGameStore } from './store/useGameStore';
 import { loadPlayerState, savePlayerState } from './storage/indexedDb';
 import { trackAnonymousEvent } from './storage/cloudSaveMigration';
 import { soundEngine } from './audio/soundEngine';
 import { cabinMusicPlayer } from './audio/musicPlayer';
+import { companionControllerClient } from './network/companionControllerClient';
 
 function resolveInitialRoute(): string {
   if (typeof window === 'undefined') return '/';
@@ -34,6 +38,7 @@ function resolveInitialRoute(): string {
     p === '/play' ||
     p === '/menu' ||
     p === '/garage' ||
+    p === '/controller' ||
     p === '/website' ||
     p === '/privacy' ||
     p === '/terms' ||
@@ -187,6 +192,7 @@ function MudlandsGameShell({
         customization: {
           ...s.customization,
           ownedCosmetics: [...s.customization.ownedCosmetics],
+          perVehicleBuilds: { ...(s.customization.perVehicleBuilds ?? {}) },
         },
         mobileSettings: { ...s.mobileSettings },
         displaySettings: { ...s.displaySettings },
@@ -214,6 +220,8 @@ function MudlandsGameShell({
       }
     };
 
+    companionControllerClient.startHostSession();
+
     const saveTimer = window.setInterval(persistSnapshot, 8000);
     window.addEventListener('beforeunload', persistSnapshot);
     window.addEventListener('mudlands:flush-save', persistSnapshot);
@@ -221,6 +229,7 @@ function MudlandsGameShell({
 
     return () => {
       active = false;
+      companionControllerClient.stopHostSession();
       window.clearInterval(saveTimer);
       window.removeEventListener('beforeunload', persistSnapshot);
       window.removeEventListener('mudlands:flush-save', persistSnapshot);
@@ -271,6 +280,13 @@ function MudlandsGameShell({
           break;
         case 'Digit2':
           store.setCameraMode('chase');
+          break;
+        case 'Digit3':
+          store.toggleRearCamera();
+          break;
+        case 'Slash':
+          e.preventDefault();
+          store.togglePanel('infotainment');
           break;
         case 'KeyM':
           store.toggleMusicPlay();
@@ -426,7 +442,7 @@ function MudlandsGameShell({
       <GameHUD
         onOpenGarage={() => {
           window.dispatchEvent(new Event('mudlands:flush-save'));
-          onNavigate('/');
+          onNavigate('/garage');
         }}
       />
       <EnvironmentDrawer />
@@ -436,14 +452,15 @@ function MudlandsGameShell({
       <InGamePhoneModal />
       <MissionsAndCareerModal />
       <KeralaFullMapModal mode="modal" />
+      <VehicleInfotainmentModal />
       <PauseAndSettingsModal
         onNavigateHome={() => {
           window.dispatchEvent(new Event('mudlands:flush-save'));
-          onNavigate('/menu');
+          onNavigate('/');
         }}
         onNavigateGarage={() => {
           window.dispatchEvent(new Event('mudlands:flush-save'));
-          onNavigate('/');
+          onNavigate('/garage');
         }}
       />
       <MusicPlayerWidget />
@@ -463,6 +480,7 @@ export default function App() {
       nextPath === '/play' ||
       nextPath === '/menu' ||
       nextPath === '/garage' ||
+      nextPath === '/controller' ||
       nextPath === '/website' ||
       nextPath === '/privacy' ||
       nextPath === '/terms' ||
@@ -495,6 +513,9 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  if (route === '/controller') {
+    return <SmartphoneControllerPage />;
+  }
   if (route === '/play') {
     return (
       <MudlandsGameShell
@@ -504,16 +525,26 @@ export default function App() {
       />
     );
   }
+  if (route === '/garage') {
+    return (
+      <GameGarageScreen
+        initialTab={garageInitialTab}
+        onBackToTitle={() => navigate('/')}
+        onStartGame={() => handleLaunchPlay({ mode: 'free_drive' })}
+        onLaunchPlay={handleLaunchPlay}
+      />
+    );
+  }
   if (route === '/menu') {
     return (
       <MainGameMenu
         onBackToGarage={() => {
           setGarageInitialTab('garage');
-          navigate('/');
+          navigate('/garage');
         }}
         onOpenGarageSettings={() => {
           setGarageInitialTab('settings');
-          navigate('/');
+          navigate('/garage');
         }}
         onLaunchPlay={handleLaunchPlay}
       />
@@ -532,12 +563,18 @@ export default function App() {
     return <AdminDashboard onNavigate={navigate} />;
   }
 
-  // Default opening screen ('/' and '/garage'): Full-Screen 3D Game Garage
+  // Opening screen ('/'): AAA Full-Screen Cinematic Garage Scene
   return (
-    <GameGarageScreen
-      initialTab={garageInitialTab}
-      onStartGame={() => navigate('/menu')}
-      onLaunchPlay={handleLaunchPlay}
+    <CinematicOpeningScreen
+      onEnterGarage={() => {
+        setGarageInitialTab('garage');
+        navigate('/garage');
+      }}
+      onContinueGame={() => handleLaunchPlay({ mode: 'free_drive' })}
+      onOpenSettings={() => {
+        setGarageInitialTab('settings');
+        navigate('/garage');
+      }}
     />
   );
 }

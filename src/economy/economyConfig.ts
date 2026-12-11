@@ -110,6 +110,13 @@ export function setActiveEconomyConfig(next: Partial<EconomyConfig>): EconomyCon
  */
 export function getVehicleClassCostMultiplier(category: VehicleCategory): number {
   switch (category) {
+    case 'offroad_bike':
+    case 'adventure_moto':
+      return 0.65;
+    case 'classic_car':
+    case 'rally_car':
+    case 'street_car':
+      return 0.92;
     case 'jeep_4x4':
       return 1.0;
     case 'pickup_truck':
@@ -136,6 +143,14 @@ export function getVehicleClassCostMultiplier(category: VehicleCategory): number
  */
 export function getVehicleFuelConsumptionMultiplier(category: VehicleCategory): number {
   switch (category) {
+    case 'offroad_bike':
+    case 'adventure_moto':
+      return 0.36; // ~26-32 km/L motorcycle efficiency
+    case 'classic_car':
+      return 0.78;
+    case 'rally_car':
+    case 'street_car':
+      return 0.92;
     case 'jeep_4x4':
       return 1.0; // ~9.5 km/L mixed Kerala driving
     case 'pickup_truck':
@@ -188,6 +203,13 @@ export function getTollTariffForCategory(
   cfg: EconomyConfig = activeEconomyConfig
 ): number {
   switch (category) {
+    case 'offroad_bike':
+    case 'adventure_moto':
+      return Math.max(15, Math.round(cfg.tollTariffs.jeep_4x4 * 0.4));
+    case 'classic_car':
+    case 'rally_car':
+    case 'street_car':
+      return Math.max(25, Math.round(cfg.tollTariffs.jeep_4x4 * 0.85));
     case 'jeep_4x4':
       return cfg.tollTariffs.jeep_4x4;
     case 'pickup_truck':

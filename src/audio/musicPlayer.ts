@@ -3,6 +3,7 @@ export interface BuiltinRadioTrack {
   title: string;
   artist: string;
   station: string;
+  artworkHex: string;
   bpm: number;
   chords: number[][]; // 4-bar chord progression (MIDI notes)
   bassLine: number[]; // 16-step MIDI bass pattern
@@ -16,6 +17,7 @@ export const BUILTIN_RADIO_TRACKS: BuiltinRadioTrack[] = [
     title: 'Malabar Monsoon Chill',
     artist: 'FM 94.3 Kochi',
     station: '94.3 FM',
+    artworkHex: '#0ea5e9',
     bpm: 92,
     chords: [
       [57, 60, 64, 67], // Am7
@@ -32,6 +34,7 @@ export const BUILTIN_RADIO_TRACKS: BuiltinRadioTrack[] = [
     title: 'Western Ghats Highway',
     artist: 'NH-66 Trucker FM',
     station: '98.1 FM',
+    artworkHex: '#f97316',
     bpm: 112,
     chords: [
       [62, 66, 69], // D
@@ -48,6 +51,7 @@ export const BUILTIN_RADIO_TRACKS: BuiltinRadioTrack[] = [
     title: 'Kochi Night Express',
     artist: 'Midnight Diesel FM',
     station: '101.5 FM',
+    artworkHex: '#8b5cf6',
     bpm: 102,
     chords: [
       [55, 58, 62, 65], // Gm7
@@ -64,6 +68,7 @@ export const BUILTIN_RADIO_TRACKS: BuiltinRadioTrack[] = [
     title: 'Highland Trail Groove',
     artist: 'Munnar Hills Radio',
     station: '104.8 FM',
+    artworkHex: '#10b981',
     bpm: 118,
     chords: [
       [60, 64, 67], // C
@@ -81,6 +86,7 @@ export interface ActiveTrackMeta {
   title: string;
   artist: string;
   badge: string;
+  artworkHex: string;
   isCustom: boolean;
 }
 
@@ -395,14 +401,51 @@ class CabinMusicPlayer {
     const builtinCount = BUILTIN_RADIO_TRACKS.length;
     if (this.trackIndex < builtinCount) {
       const t = BUILTIN_RADIO_TRACKS[this.trackIndex];
-      return { title: t.title, artist: t.artist, badge: t.station, isCustom: false };
+      return {
+        title: t.title,
+        artist: t.artist,
+        badge: t.station,
+        artworkHex: t.artworkHex,
+        isCustom: false,
+      };
     }
     const c = this.customUrls[this.trackIndex - builtinCount];
     if (c) {
-      return { title: c.title, artist: c.artist, badge: 'USB/MP3', isCustom: true };
+      return {
+        title: c.title,
+        artist: c.artist,
+        badge: 'USB/MP3',
+        artworkHex: '#f59e0b',
+        isCustom: true,
+      };
     }
     const fallback = BUILTIN_RADIO_TRACKS[0];
-    return { title: fallback.title, artist: fallback.artist, badge: fallback.station, isCustom: false };
+    return {
+      title: fallback.title,
+      artist: fallback.artist,
+      badge: fallback.station,
+      artworkHex: fallback.artworkHex,
+      isCustom: false,
+    };
+  }
+
+  getDurationSeconds(): number {
+    if (this.trackIndex >= BUILTIN_RADIO_TRACKS.length && this.audioEl) {
+      const d = this.audioEl.duration;
+      return Number.isFinite(d) && d > 0 ? d : 180;
+    }
+    return 180; // Looping radio broadcast window
+  }
+
+  seekTo(seconds: number): void {
+    const clamped = Math.max(0, Math.min(this.getDurationSeconds(), seconds));
+    if (this.trackIndex >= BUILTIN_RADIO_TRACKS.length && this.audioEl) {
+      if (Number.isFinite(this.audioEl.duration) && this.audioEl.duration > 0) {
+        this.audioEl.currentTime = clamped;
+      }
+      return;
+    }
+    this.playStartSec = performance.now() / 1000 - clamped;
   }
 
   getElapsedSeconds(): number {
@@ -410,7 +453,8 @@ class CabinMusicPlayer {
     if (this.trackIndex >= BUILTIN_RADIO_TRACKS.length && this.audioEl) {
       return this.audioEl.currentTime || 0;
     }
-    return Math.max(0, performance.now() / 1000 - this.playStartSec);
+    const dur = this.getDurationSeconds();
+    return Math.max(0, (performance.now() / 1000 - this.playStartSec) % dur);
   }
 
   sampleSpectrum(): Float32Array {

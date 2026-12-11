@@ -25,7 +25,7 @@ export type DrivetrainMode = '2WD' | '4H' | '4L';
 
 export type TransmissionMode = 'auto' | 'manual';
 
-export type CameraMode = 'cockpit' | 'chase';
+export type CameraMode = 'cockpit' | 'chase' | 'rear_cam';
 
 export type WiperMode = 0 | 1 | 2 | 3; // 0=Off, 1=Int, 2=Slow, 3=Fast
 
@@ -64,6 +64,9 @@ export type RepairComponentKey =
 
 export type VehicleCategory =
   | 'jeep_4x4'
+  | 'classic_car'
+  | 'rally_car'
+  | 'street_car'
   | 'pickup_truck'
   | 'tractor'
   | 'flatbed_truck'

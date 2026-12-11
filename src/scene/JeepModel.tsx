@@ -2,22 +2,16 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from 'rea
 import * as THREE from 'three';
 import type { VehicleFrameState } from '../physics/rapierVehicle';
 import { getVehicleConfigById } from '../physics/vehicleConfig';
-import {
-  createContactShadowTexture,
-  createMudTerrainTireTexture,
-} from '../world/textures';
-import { JeepBodyModules } from './jeep/JeepBodyModules';
-import { VehicleExteriorAssembly } from './jeep/VehicleExteriorAssembly';
+import { createContactShadowTexture } from '../world/textures';
 import { JeepInteriorModule, type JeepInteriorHandle } from './jeep/JeepInteriorModule';
 import type { WindshieldHandle } from './jeep/WindshieldSystem';
 import { CargoAndTrailerVisuals } from './CargoAndTrailerVisuals';
 import type { WeatherType } from '../types/game';
 import { useGameStore } from '../store/useGameStore';
-import {
-  resolveDecalOption,
-  resolvePaintOption,
-  resolveRimOption,
-} from '../shop/cosmeticCatalog';
+import { resolveEffectiveVehicleBuild } from '../shop/cosmeticCatalog';
+import { ProductionVehicleModel } from './vehicles/ProductionVehicleModel';
+import { VehicleWheelAssembly } from './vehicles/VehicleWheelAssembly';
+import { CustomizationAttachments } from './vehicles/CustomizationAttachments';
 
 export interface JeepModelHandle {
   syncFromPhysics: (params: {
@@ -64,13 +58,12 @@ export const JeepModel = forwardRef<JeepModelHandle>(function JeepModel(_, ref) 
   const activeVehicleId = useGameStore((s) => s.activeVehicleId);
   const customization = useGameStore((s) => s.customization);
   const vehicleCfg = useMemo(() => getVehicleConfigById(activeVehicleId), [activeVehicleId]);
-  const paintOpt = useMemo(() => resolvePaintOption(customization.paintId), [customization.paintId]);
-  const effectivePaintHex =
-    customization.paintId === 'paint_olive_expedition' && activeVehicleId !== 'malabar-4x4-mk1'
-      ? vehicleCfg.defaultPaintHex
-      : paintOpt.hex;
-  const decalOpt = useMemo(() => resolveDecalOption(customization.decalId), [customization.decalId]);
-  const rimOpt = useMemo(() => resolveRimOption(customization.rimId), [customization.rimId]);
+  const build = useMemo(
+    () => resolveEffectiveVehicleBuild(customization, vehicleCfg.id, vehicleCfg.defaultPaintHex),
+    [customization, vehicleCfg.id, vehicleCfg.defaultPaintHex]
+  );
+  const effectivePaintHex = build.paintHex;
+  const isBike = Boolean(vehicleCfg.isBike);
 
   const chassisGroupRef = useRef<THREE.Group>(null);
   const interiorRef = useRef<JeepInteriorHandle>(null);
@@ -84,6 +77,10 @@ export const JeepModel = forwardRef<JeepModelHandle>(function JeepModel(_, ref) 
   const contactShadowRef = useRef<THREE.Mesh>(null);
   const bodyDamageOverlayRef = useRef<THREE.Group>(null);
   const frontBumperRef = useRef<THREE.Group>(null);
+  const bikeMotionRef = useRef<{ steerAngle: number; spinAngle: number }>({
+    steerAngle: 0,
+    spinAngle: 0,
+  });
 
   const leftHeadlightRef = useRef<THREE.SpotLight>(null);
   const rightHeadlightRef = useRef<THREE.SpotLight>(null);
@@ -105,22 +102,11 @@ export const JeepModel = forwardRef<JeepModelHandle>(function JeepModel(_, ref) 
   );
   const particleCursorRef = useRef(0);
 
-  const wheelRadius = vehicleCfg.wheelRadius;
-  const wheelWidth = vehicleCfg.wheelWidth;
-  const isTractor = vehicleCfg.category === 'tractor';
-  const isHeavyCommercial =
-    vehicleCfg.category === 'flatbed_truck' ||
-    vehicleCfg.category === 'recovery_truck' ||
-    vehicleCfg.category === 'log_truck' ||
-    vehicleCfg.category === 'cargo_truck';
   const vehicleCfgRef = useRef(vehicleCfg);
   vehicleCfgRef.current = vehicleCfg;
 
-  // Sculpted LatheGeometry mud-terrain tyre profile + Helical coil-spring geometry
+  // Dynamic gameplay light materials & ground contact shadow texture
   const {
-    tireProfileGeo,
-    coilSpringGeo,
-    tireTex,
     shadowTex,
     leftHeadlightMat,
     rightHeadlightMat,
@@ -132,44 +118,7 @@ export const JeepModel = forwardRef<JeepModelHandle>(function JeepModel(_, ref) 
     leftBeamMat,
     rightBeamMat,
   } = useMemo(() => {
-    // 1. Sculpted tire carcass with rounded off-road shoulders & sidewall bulge
-    const hw = wheelWidth * 0.5;
-    const rRim = wheelRadius * 0.54;
-    const rOuter = wheelRadius;
-    const pts = [
-      new THREE.Vector2(rRim, -hw * 0.88),
-      new THREE.Vector2(rRim + (rOuter - rRim) * 0.42, -hw * 1.03),
-      new THREE.Vector2(rOuter * 0.96, -hw * 0.95),
-      new THREE.Vector2(rOuter, -hw * 0.82),
-      new THREE.Vector2(rOuter, hw * 0.82),
-      new THREE.Vector2(rOuter * 0.96, hw * 0.95),
-      new THREE.Vector2(rRim + (rOuter - rRim) * 0.42, hw * 1.03),
-      new THREE.Vector2(rRim, hw * 0.88),
-    ];
-    const tireGeo = new THREE.LatheGeometry(pts, 28);
-    tireGeo.rotateZ(Math.PI / 2);
-
-    // 2. Helical suspension coil spring (TubeGeometry)
-    const helixPts: THREE.Vector3[] = [];
-    const turns = 6;
-    const samples = 42;
-    for (let i = 0; i <= samples; i++) {
-      const t = i / samples;
-      const a = t * turns * Math.PI * 2;
-      helixPts.push(new THREE.Vector3(Math.cos(a) * 0.072, t - 0.5, Math.sin(a) * 0.072));
-    }
-    const coilGeo = new THREE.TubeGeometry(
-      new THREE.CatmullRomCurve3(helixPts),
-      44,
-      0.011,
-      6,
-      false
-    );
-
     return {
-      tireProfileGeo: tireGeo,
-      coilSpringGeo: coilGeo,
-      tireTex: createMudTerrainTireTexture(),
       shadowTex: createContactShadowTexture(),
       leftHeadlightMat: new THREE.MeshStandardMaterial({
         color: '#fff8e7',
@@ -230,7 +179,7 @@ export const JeepModel = forwardRef<JeepModelHandle>(function JeepModel(_, ref) 
         side: THREE.DoubleSide,
       }),
     };
-  }, [wheelRadius, wheelWidth]);
+  }, []);
 
   useEffect(() => {
     if (leftHeadlightRef.current && leftTargetRef.current) {
@@ -239,14 +188,10 @@ export const JeepModel = forwardRef<JeepModelHandle>(function JeepModel(_, ref) 
     if (rightHeadlightRef.current && rightTargetRef.current) {
       rightHeadlightRef.current.target = rightTargetRef.current;
     }
-  }, [vehicleCfg.category]);
+  }, [vehicleCfg.id]);
 
   useEffect(() => {
     return () => {
-      tireProfileGeo.dispose();
-      coilSpringGeo.dispose();
-      tireTex.map.dispose();
-      tireTex.bumpMap.dispose();
       shadowTex.dispose();
       leftHeadlightMat.dispose();
       rightHeadlightMat.dispose();
@@ -259,9 +204,6 @@ export const JeepModel = forwardRef<JeepModelHandle>(function JeepModel(_, ref) 
       rightBeamMat.dispose();
     };
   }, [
-    tireProfileGeo,
-    coilSpringGeo,
-    tireTex,
     shadowTex,
     leftHeadlightMat,
     rightHeadlightMat,
@@ -349,6 +291,12 @@ export const JeepModel = forwardRef<JeepModelHandle>(function JeepModel(_, ref) 
           arm.rotation.z = Math.atan2(dy, dx);
           arm.scale.set(len, 1, 1);
         }
+      }
+
+      // 1A. Sync motorcycle steering fork & spoked wheel rotation imperatively
+      if (currentCfg.isBike) {
+        bikeMotionRef.current.steerAngle = frame.wheels[0].steerAngle;
+        bikeMotionRef.current.spinAngle = frame.wheels[0].spinAngle;
       }
 
       // 1B. Body damage scuffs & slight bumper impact twist when body health drops
@@ -557,254 +505,63 @@ export const JeepModel = forwardRef<JeepModelHandle>(function JeepModel(_, ref) 
     },
   }));
 
-  const spokes = [0, 1, 2, 3, 4, 5];
-
   return (
     <>
       <group ref={chassisGroupRef} name={`Vehicle-${vehicleCfg.id}`}>
-        {/* Detailed Exterior Body Assembly — Authentic 3D model per vehicle class */}
-        {vehicleCfg.category === 'jeep_4x4' ? (
-          <JeepBodyModules
-            leftHeadlightMat={leftHeadlightMat}
-            rightHeadlightMat={rightHeadlightMat}
-            roofBarMat={roofBarMat}
-            brakeLightMat={brakeLightMat}
-            reverseLightMat={reverseLightMat}
-            leftIndicatorMat={leftIndicatorMat}
-            rightIndicatorMat={rightIndicatorMat}
-            leftBeamMat={leftBeamMat}
-            rightBeamMat={rightBeamMat}
-            bodyDamageOverlayRef={bodyDamageOverlayRef}
-            frontBumperRef={frontBumperRef}
-            tireMap={tireTex.map}
-            tireBumpMap={tireTex.bumpMap}
-            windshieldRef={windshieldRef}
-            leftHeadlightRef={leftHeadlightRef}
-            rightHeadlightRef={rightHeadlightRef}
-            leftTargetRef={leftTargetRef}
-            rightTargetRef={rightTargetRef}
-            paintHex={effectivePaintHex}
-            paintRoughness={paintOpt.roughness}
-            paintMetalness={paintOpt.metalness}
-            decalHex={decalOpt.hex}
-            showRoofCargo={customization.roofRack}
-            showBullbarTrim={customization.bullbarTrim}
-          />
-        ) : (
-          <VehicleExteriorAssembly
-            vehicleCfg={vehicleCfg}
-            leftHeadlightMat={leftHeadlightMat}
-            rightHeadlightMat={rightHeadlightMat}
-            roofBarMat={roofBarMat}
-            brakeLightMat={brakeLightMat}
-            reverseLightMat={reverseLightMat}
-            leftIndicatorMat={leftIndicatorMat}
-            rightIndicatorMat={rightIndicatorMat}
-            leftBeamMat={leftBeamMat}
-            rightBeamMat={rightBeamMat}
-            bodyDamageOverlayRef={bodyDamageOverlayRef}
-            frontBumperRef={frontBumperRef}
-            windshieldRef={windshieldRef}
-            leftHeadlightRef={leftHeadlightRef}
-            rightHeadlightRef={rightHeadlightRef}
-            leftTargetRef={leftTargetRef}
-            rightTargetRef={rightTargetRef}
-            paintHex={effectivePaintHex}
-            paintRoughness={paintOpt.roughness}
-            paintMetalness={paintOpt.metalness}
-            decalHex={decalOpt.hex}
-            showBullbarTrim={customization.bullbarTrim}
-          />
-        )}
+        {/* Production Binary GLB Exterior Assembly (All 25 Vehicles across 6 Categories) */}
+        <ProductionVehicleModel
+          vehicleCfg={vehicleCfg}
+          paintHex={effectivePaintHex}
+          paintRoughness={build.paintRoughness}
+          paintMetalness={build.paintMetalness}
+          decalHex={build.decalHex}
+          rimSpokeHex={build.rimSpokeHex}
+          rimBeadlockHex={build.rimBeadlockHex}
+          leftHeadlightMat={leftHeadlightMat}
+          rightHeadlightMat={rightHeadlightMat}
+          roofBarMat={roofBarMat}
+          brakeLightMat={brakeLightMat}
+          reverseLightMat={reverseLightMat}
+          leftIndicatorMat={leftIndicatorMat}
+          rightIndicatorMat={rightIndicatorMat}
+          leftBeamMat={leftBeamMat}
+          rightBeamMat={rightBeamMat}
+          windshieldRef={windshieldRef}
+          leftHeadlightRef={leftHeadlightRef}
+          rightHeadlightRef={rightHeadlightRef}
+          leftTargetRef={leftTargetRef}
+          rightTargetRef={rightTargetRef}
+          frontBumperRef={frontBumperRef}
+          bodyDamageOverlayRef={bodyDamageOverlayRef}
+          showRoofCargo={build.roofRack}
+          showBullbarTrim={build.bullbarTrim}
+          bikeMotionRef={bikeMotionRef}
+          enableGameplaySystems
+        />
 
-        {/* Complete First-Person Driving Cockpit & Live Instrument Cluster */}
-        <JeepInteriorModule ref={interiorRef} />
+        {/* Live Workshop Customization Attachments (bumpers, winches, LED bars, racks, cages, exhausts, mirrors, mudguards) */}
+        <CustomizationAttachments vehicleCfg={vehicleCfg} build={build} />
+
+        {/* Complete First-Person Driving Cockpit & Live Instrument Cluster (hidden for open-handlebar motorcycles) */}
+        {!isBike && <JeepInteriorModule ref={interiorRef} />}
 
         {/* Dynamic Loaded Cargo & Articulated Rear Trailer */}
         <CargoAndTrailerVisuals />
 
-        {/* Articulating Helical Coil-Over Suspension Struts & Lower Control Arms */}
-        <group name="Suspension-Hardware">
-          {vehicleCfg.wheels.map((w, idx) => (
-            <group key={`susp-${vehicleCfg.id}-${w.id}`}>
-              <group
-                ref={(el) => {
-                  strutRefs.current[idx] = el;
-                }}
-                position={[w.anchor[0] * 0.8, w.anchor[1], w.anchor[2]]}
-              >
-                {/* Inner twin-tube hydraulic damper */}
-                <mesh>
-                  <cylinderGeometry args={[0.036, 0.036, 1.0, 10]} />
-                  <meshStandardMaterial color="#f97316" roughness={0.32} metalness={0.65} />
-                </mesh>
-                {/* Outer helical steel coil spring */}
-                <mesh geometry={coilSpringGeo}>
-                  <meshStandardMaterial color="#1f242c" roughness={0.42} metalness={0.78} />
-                </mesh>
-              </group>
-              {/* Lower tubular control arm */}
-              <mesh
-                ref={(el) => {
-                  controlArmRefs.current[idx] = el;
-                }}
-                position={[w.anchor[0] * 0.5, -0.2, w.anchor[2]]}
-              >
-                <boxGeometry args={[1.0, 0.06, 0.075]} />
-                <meshStandardMaterial color="#272c35" roughness={0.52} metalness={0.78} />
-              </mesh>
-            </group>
-          ))}
-        </group>
-
-        {/* Four Independent Articulating Wheels: Class-Authentic Tyres, Rims & Disc Brakes */}
-        <group name="Wheels-And-Tyres">
-          {vehicleCfg.wheels.map((w, idx) => {
-            const isLeft = w.anchor[0] < 0;
-            const outDir = isLeft ? -1 : 1;
-            const rScale = isTractor ? (w.isFront ? 0.84 : 1.22) : 1.0;
-            const wScale = isTractor ? (w.isFront ? 0.72 : 1.24) : 1.0;
-            const rimColor = isTractor
-              ? '#eab308'
-              : isHeavyCommercial
-                ? '#94a3b8'
-                : rimOpt.spokeHex;
-            const ringColor = isTractor
-              ? '#ea580c'
-              : isHeavyCommercial
-                ? '#475569'
-                : rimOpt.beadlockHex;
-
-            return (
-              <group
-                key={`${vehicleCfg.id}-${w.id}`}
-                ref={(el) => {
-                  wheelSteerRefs.current[idx] = el;
-                }}
-                position={[w.anchor[0], w.anchor[1] - 0.35, w.anchor[2]]}
-              >
-                {/* Brake Caliper (stationary with knuckle) */}
-                <mesh position={[isLeft ? 0.09 : -0.09, 0.05, 0.14]}>
-                  <boxGeometry args={[0.08, 0.14, 0.11]} />
-                  <meshStandardMaterial color="#dc2626" roughness={0.35} metalness={0.58} />
-                </mesh>
-
-                <group
-                  ref={(el) => {
-                    wheelSpinRefs.current[idx] = el;
-                  }}
-                  scale={[wScale, rScale, rScale]}
-                >
-                  {/* Profiled LatheGeometry Mud-Terrain / Agricultural Tyre */}
-                  <mesh
-                    ref={(el) => {
-                      tireMeshRefs.current[idx] = el;
-                    }}
-                    geometry={tireProfileGeo}
-                    castShadow
-                    receiveShadow
-                  >
-                    <meshStandardMaterial
-                      map={tireTex.map}
-                      bumpMap={tireTex.bumpMap}
-                      bumpScale={isTractor ? 0.11 : 0.075}
-                      roughness={0.92}
-                      metalness={0.04}
-                    />
-                  </mesh>
-
-                  {/* Deep-Dish Wheel Barrel */}
-                  <mesh rotation={[0, 0, Math.PI / 2]}>
-                    <cylinderGeometry
-                      args={[wheelRadius * 0.55, wheelRadius * 0.55, wheelWidth * 0.88, 20]}
-                    />
-                    <meshStandardMaterial
-                      color={isTractor ? '#ca8a04' : '#20242c'}
-                      roughness={0.34}
-                      metalness={isTractor ? 0.52 : 0.86}
-                    />
-                  </mesh>
-
-                  {/* Commercial Heavy Steel Disc Face / Tractor Solid Dish Face */}
-                  {(isHeavyCommercial || isTractor) && (
-                    <mesh
-                      position={[outDir * (wheelWidth * 0.38), 0, 0]}
-                      rotation={[0, 0, Math.PI / 2]}
-                    >
-                      <cylinderGeometry args={[wheelRadius * 0.5, wheelRadius * 0.5, 0.045, 20]} />
-                      <meshStandardMaterial
-                        color={rimColor}
-                        roughness={isTractor ? 0.4 : 0.32}
-                        metalness={isTractor ? 0.45 : 0.82}
-                      />
-                    </mesh>
-                  )}
-
-                  {/* Sculpted Spokes + Chrome Lug Nuts */}
-                  {spokes.map((s) => {
-                    const ang = (s / 6) * Math.PI * 2;
-                    return (
-                      <group key={`sp-${s}`} rotation={[ang, 0, 0]}>
-                        {!isHeavyCommercial && !isTractor && (
-                          <mesh position={[outDir * (wheelWidth * 0.42), wheelRadius * 0.28, 0]}>
-                            <boxGeometry args={[0.028, wheelRadius * 0.46, 0.056]} />
-                            <meshStandardMaterial color={rimColor} roughness={0.28} metalness={0.88} />
-                          </mesh>
-                        )}
-                        {/* Chrome lug nut */}
-                        <mesh
-                          position={[outDir * (wheelWidth * 0.46), wheelRadius * 0.24, 0]}
-                          rotation={[0, 0, Math.PI / 2]}
-                        >
-                          <cylinderGeometry args={[0.013, 0.013, 0.028, 6]} />
-                          <meshStandardMaterial color="#e2e8f0" roughness={0.18} metalness={0.95} />
-                        </mesh>
-                      </group>
-                    );
-                  })}
-
-                  {/* Vented Steel Brake Rotor */}
-                  <mesh
-                    position={[isLeft ? wheelWidth * 0.32 : -wheelWidth * 0.32, 0, 0]}
-                    rotation={[0, 0, Math.PI / 2]}
-                  >
-                    <cylinderGeometry args={[wheelRadius * 0.44, wheelRadius * 0.44, 0.028, 18]} />
-                    <meshStandardMaterial color="#94a3b8" roughness={0.26} metalness={0.92} />
-                  </mesh>
-
-                  {/* Outer Beadlock / Steel Rim Lip Ring */}
-                  <mesh
-                    position={[outDir * (wheelWidth * 0.47), 0, 0]}
-                    rotation={[0, Math.PI / 2, 0]}
-                  >
-                    <torusGeometry args={[wheelRadius * 0.52, 0.022, 8, 22]} />
-                    <meshStandardMaterial color={ringColor} roughness={0.36} metalness={0.58} />
-                  </mesh>
-
-                  {/* Center Locking Hub / Heavy Commercial Hub Reduction Cap */}
-                  <mesh
-                    position={[outDir * (wheelWidth * 0.49), 0, 0]}
-                    rotation={[0, 0, Math.PI / 2]}
-                  >
-                    <cylinderGeometry
-                      args={[
-                        isHeavyCommercial ? 0.095 : 0.072,
-                        isHeavyCommercial ? 0.11 : 0.088,
-                        0.08,
-                        12,
-                      ]}
-                    />
-                    <meshStandardMaterial
-                      color={isTractor ? '#1f2937' : '#94a3b8'}
-                      roughness={0.28}
-                      metalness={0.88}
-                    />
-                  </mesh>
-                </group>
-              </group>
-            );
-          })}
-        </group>
+        {/* Shared High-Detail 4-Wheel Tyres, Concave Rims, Disc Brakes & Coilover Suspension */}
+        <VehicleWheelAssembly
+          vehicleCfg={vehicleCfg}
+          rimSpokeHex={build.rimSpokeHex}
+          rimBeadlockHex={build.rimBeadlockHex}
+          tyreRadiusScale={build.tyreRadiusScale}
+          tyreWidthScale={build.tyreWidthScale}
+          mode="gameplay"
+          wheelSteerRefs={wheelSteerRefs}
+          wheelSpinRefs={wheelSpinRefs}
+          tireMeshRefs={tireMeshRefs}
+          strutRefs={strutRefs}
+          controlArmRefs={controlArmRefs}
+        />
       </group>
 
       {/* Contact Shadow Grounding Plane (dynamically sized to vehicle footprint) */}

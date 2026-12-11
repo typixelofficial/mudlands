@@ -42,7 +42,17 @@ export function CosmeticShopModal() {
 
   const handleEquipOrBuy = (
     id: string,
-    slot: 'paint' | 'decal' | 'rim' | 'interior' | 'horn' | 'roofRack' | 'bullbarTrim',
+    slot:
+      | 'paint'
+      | 'decal'
+      | 'rim'
+      | 'interior'
+      | 'horn'
+      | 'roofRack'
+      | 'bullbarTrim'
+      | 'rollCage'
+      | 'winchMount'
+      | 'mudguards',
     priceInr: number,
     label: string,
     hornValue?: 'factory' | 'kerala_bus' | 'rally_twin' | 'expedition_low'

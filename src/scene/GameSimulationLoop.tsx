@@ -110,6 +110,7 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
     cockpitHeave: 0,
     cockpitLongInertia: 0,
     cockpitLatInertia: 0,
+    dashFocusBlend: 0,
   });
 
   // Third-Person Vehicle View optional mouse-drag orbit glance (auto-recenters when driving!)
@@ -127,6 +128,9 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
     yaw: 0,
     pitch: 0,
     dragging: false,
+    movedEnough: false,
+    startX: 0,
+    startY: 0,
     lastX: 0,
     lastY: 0,
     idleSec: 0,
@@ -188,6 +192,14 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
   useEffect(() => {
     soundEngine.setHorn(hornActive && !isPaused, hornId);
   }, [hornActive, hornId, isPaused]);
+
+  // Sync per-vehicle acoustic sound profile whenever active vehicle changes
+  useEffect(() => {
+    const cfg = getVehicleConfigById(activeVehicleId);
+    soundEngine.setVehicleSoundProfile(cfg.soundProfile);
+  }, [activeVehicleId]);
+
+  const prevGearRef = useRef<number>(1);
 
   useEffect(() => {
     inputManager.setDeviceListener((dev) => {
@@ -285,6 +297,8 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
     const dom = gl.domElement;
 
     const onDown = (e: PointerEvent) => {
+      // Do not hijack pointer clicks aimed at the interactive 3D dashboard touchscreen
+      if (document.body.dataset.dashHover === '1') return;
       const mode = useGameStore.getState().cameraMode;
       if (mode === 'chase') {
         chaseOrbitRef.current.dragging = true;
@@ -293,6 +307,9 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
         chaseOrbitRef.current.idleSec = 0;
       } else {
         cockpitLookRef.current.dragging = true;
+        cockpitLookRef.current.movedEnough = false;
+        cockpitLookRef.current.startX = e.clientX;
+        cockpitLookRef.current.startY = e.clientY;
         cockpitLookRef.current.lastX = e.clientX;
         cockpitLookRef.current.lastY = e.clientY;
         cockpitLookRef.current.idleSec = 0;
@@ -314,6 +331,14 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
           0.68
         );
       } else if (cockpitLookRef.current.dragging) {
+        if (!cockpitLookRef.current.movedEnough) {
+          const totalDist = Math.hypot(
+            e.clientX - cockpitLookRef.current.startX,
+            e.clientY - cockpitLookRef.current.startY
+          );
+          if (totalDist < 6) return;
+          cockpitLookRef.current.movedEnough = true;
+        }
         const dx = e.clientX - cockpitLookRef.current.lastX;
         const dy = e.clientY - cockpitLookRef.current.lastY;
         cockpitLookRef.current.lastX = e.clientX;
@@ -336,6 +361,7 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
     const onUp = () => {
       chaseOrbitRef.current.dragging = false;
       cockpitLookRef.current.dragging = false;
+      cockpitLookRef.current.movedEnough = false;
     };
 
     const onDblClick = () => {
@@ -653,31 +679,61 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
         }
       }
 
+      const activeVehicleCfg = getVehicleConfigById(state.activeVehicleId);
+      const isDashFocused = !activeVehicleCfg.isBike && state.cockpitDashFocus;
+      camDyn.dashFocusBlend = THREE.MathUtils.lerp(
+        camDyn.dashFocusBlend,
+        isDashFocused ? 1 : 0,
+        1 - Math.exp(-9 * dt)
+      );
+      const focusT = camDyn.dashFocusBlend;
+
+      // Calibrated RHD full-cabin eye [0.27, 1.05, 0.49] shows complete 360° steering wheel,
+      // backlit cluster, gear lever, windshield AND 100% of the floating center infotainment screen!
+      const [baseEyeX, baseEyeY, baseEyeZ] = activeVehicleCfg.isBike
+        ? activeVehicleCfg.cockpitEyeOffset
+        : ([0.27, 1.05, 0.49] as const);
+
+      const inertiaScale = 1 - focusT * 0.85;
+      const driveX = baseEyeX + (camDyn.cockpitLatInertia + vibX) * inertiaScale;
+      const driveY = baseEyeY + (camDyn.cockpitHeave + vibY) * inertiaScale;
+      const driveZ = baseEyeZ + camDyn.cockpitLongInertia * inertiaScale;
+
+      // Close-up inside-cabin dashboard focus eye perpendicular to the angled 16:9 touchscreen
+      const focusEyeX = 0.044;
+      const focusEyeY = 0.861;
+      const focusEyeZ = 0.182;
+
       _localEye.set(
-        0.24 + camDyn.cockpitLatInertia + vibX,
-        1.03 + camDyn.cockpitHeave + vibY,
-        0.45 + camDyn.cockpitLongInertia
+        THREE.MathUtils.lerp(driveX, focusEyeX, focusT),
+        THREE.MathUtils.lerp(driveY, focusEyeY, focusT),
+        THREE.MathUtils.lerp(driveZ, focusEyeZ, focusT)
       );
       _camDesired.copy(_localEye).applyQuaternion(frame.quaternion).add(frame.position);
       camera.position.copy(_camDesired);
 
-      // Base -0.145 rad (-8.3°) wide panoramic driver framing matching reference cockpit composition
-      const steerGlance = frame.telemetry.steering * Math.min(0.07, frame.speedMs * 0.005);
-      _headEuler.set(head.pitch - 0.145, head.yaw + steerGlance, 0, 'YXZ');
+      // Wide panoramic RHD cockpit framing (-0.165 rad pitch, 74° FOV) blending smoothly to dash focus
+      const steerGlance = frame.telemetry.steering * Math.min(0.06, frame.speedMs * 0.0045) * (1 - focusT);
+      const drivePitch = (activeVehicleCfg.isBike ? -0.09 : -0.165) + head.pitch * (1 - focusT);
+      const driveYaw = head.yaw * (1 - focusT) + steerGlance;
+      const targetPitch = THREE.MathUtils.lerp(drivePitch, -0.04, focusT);
+      const targetYaw = THREE.MathUtils.lerp(driveYaw, 0.28, focusT);
+      _headEuler.set(targetPitch, targetYaw, 0, 'YXZ');
       _headQuat.setFromEuler(_headEuler);
       camera.up.copy(_up);
       camera.quaternion.copy(frame.quaternion).multiply(_headQuat);
 
       if (camera instanceof THREE.PerspectiveCamera) {
-        const targetFov = 68 + Math.min(3.5, frame.speedMs * 0.11);
+        const driveFov = (activeVehicleCfg.isBike ? 70 : 74) + Math.min(3.5, frame.speedMs * 0.11);
+        const targetFov = THREE.MathUtils.lerp(driveFov, 46, focusT);
         if (Math.abs(camera.fov - targetFov) > 0.08) {
-          camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-6 * dt));
+          camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-8 * dt));
           camera.updateProjectionMatrix();
         }
       }
 
       // Live Rear-View Mirror RenderTarget (every 3rd frame on medium/high hardware WebGL)
-      const useMirror = !isSoftwareGl && state.graphicsQuality !== 'low';
+      const useMirror = !isSoftwareGl && state.graphicsQuality !== 'low' && !activeVehicleCfg.isBike;
       if (useMirror) {
         if (!mirrorBoundRef.current) {
           jeepRef.current?.setRearMirrorTexture(mirrorRT.texture);
@@ -699,6 +755,27 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
       } else if (mirrorBoundRef.current) {
         jeepRef.current?.setRearMirrorTexture(null);
         mirrorBoundRef.current = false;
+      }
+    } else if (state.cameraMode === 'rear_cam') {
+      // CAMERA 3: FUNCTIONAL REAR BACKUP CAMERA (tailgate mounted wide-angle reverse lens)
+      const activeVehicleCfg = getVehicleConfigById(state.activeVehicleId);
+      const [rx, ry, rz] = activeVehicleCfg.rearCamOffset;
+      _localEye.set(rx, ry, rz);
+      _camDesired.copy(_localEye).applyQuaternion(frame.quaternion).add(frame.position);
+      camera.position.copy(_camDesired);
+
+      // Look backward (+Z in vehicle local space) with slight downward tilt toward bumper/ground
+      _localLook.set(rx, Math.max(0.15, ry - 0.88), rz + 6.5);
+      _camLookAt.copy(_localLook).applyQuaternion(frame.quaternion).add(frame.position);
+      camera.up.copy(_up);
+      camera.lookAt(_camLookAt);
+
+      if (camera instanceof THREE.PerspectiveCamera) {
+        const targetFov = 88;
+        if (Math.abs(camera.fov - targetFov) > 0.1) {
+          camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-10 * dt));
+          camera.updateProjectionMatrix();
+        }
       }
     } else {
       // CAMERA 2: THIRD-PERSON VEHICLE VIEW (complete exterior view, smooth follow, zoom & orbit glance)
@@ -842,8 +919,18 @@ export function GameSimulationLoop({ propsLayout, vehiclePosRef }: GameSimulatio
       windowOpenFactor: Math.max(wa.left, wa.right),
     });
 
+    // 5C. Auto-activate Rear Camera on Reverse Gear (-1) and smoothly restore when shifting out
+    const curGear = frame.telemetry.gear;
+    if (curGear === -1 && prevGearRef.current !== -1) {
+      state.engageAutoReverseCamera();
+    } else if (curGear !== -1 && prevGearRef.current === -1) {
+      state.restoreCameraAfterReverse();
+    }
+    prevGearRef.current = curGear;
+
+    // Keep music playing seamlessly across cockpit, chase & rear camera views
     cabinMusicPlayer.syncState({
-      playing: state.musicPlaying && engineActive,
+      playing: state.musicPlaying,
       trackIndex: state.musicTrackIndex,
       volume: state.musicVolume,
       muted: state.audioMuted,

@@ -29,7 +29,17 @@ export interface DerivedVehicleSpecs {
 export function getVehicleCategoryLabel(category: VehicleCategory): string {
   switch (category) {
     case 'jeep_4x4':
-      return '4x4 Off-Road Jeep';
+      return 'Classic 4x4 Jeep';
+    case 'classic_car':
+      return 'Classic Indian Sedan';
+    case 'rally_car':
+      return 'Off-Road Rally Car';
+    case 'street_car':
+      return 'Modified Street GT';
+    case 'offroad_bike':
+      return 'Enduro Dirt Bike';
+    case 'adventure_moto':
+      return 'Adventure Motorcycle';
     case 'pickup_truck':
       return '4x4 Utility Pickup';
     case 'tractor':
@@ -41,7 +51,7 @@ export function getVehicleCategoryLabel(category: VehicleCategory): string {
     case 'log_truck':
       return 'Timber Log Carrier';
     case 'cargo_truck':
-      return 'Heavy Freight Cargo Truck';
+      return 'Heavy Freight Truck';
     case 'monster_truck':
       return 'Extreme Off-Road Rig';
     default:

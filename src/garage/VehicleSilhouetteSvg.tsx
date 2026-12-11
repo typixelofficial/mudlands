@@ -6,15 +6,19 @@ interface VehicleSilhouetteSvgProps {
   className?: string;
 }
 
-/** Crisp technical side-profile vector preview for each of the 7 real MUDLANDS vehicle classes */
+/** Crisp technical side-profile vector preview for every MUDLANDS vehicle class */
 export function VehicleSilhouetteSvg({
   category,
   paintHex,
   className = 'w-full h-16',
 }: VehicleSilhouetteSvgProps) {
+  const isCar =
+    category === 'classic_car' || category === 'rally_car' || category === 'street_car';
+  const isBike = category === 'offroad_bike' || category === 'adventure_moto';
+
   return (
     <svg viewBox="0 0 260 110" className={className} aria-hidden="true">
-      <ellipse cx="130" cy="96" rx="108" ry="6" fill="rgba(0,0,0,0.5)" />
+      <ellipse cx="130" cy="96" rx={isBike ? 82 : 108} ry="6" fill="rgba(0,0,0,0.5)" />
 
       {category === 'jeep_4x4' && (
         <g>
@@ -33,6 +37,80 @@ export function VehicleSilhouetteSvg({
           <circle cx="80" cy="76" r="9" fill="#64748b" />
           <circle cx="182" cy="76" r="19" fill="#111317" stroke="#334155" strokeWidth="3" />
           <circle cx="182" cy="76" r="9" fill="#64748b" />
+        </g>
+      )}
+
+      {isCar && (
+        <g>
+          <path
+            d={
+              category === 'classic_car'
+                ? 'M34 72 Q36 52 54 48 L82 46 Q102 25 142 25 Q172 25 186 46 L214 50 Q226 56 226 72 Z'
+                : category === 'street_car'
+                  ? 'M28 74 L38 54 L84 48 L114 31 L168 31 L194 49 L224 52 L228 74 Z'
+                  : 'M34 72 L40 50 L82 46 L104 28 L166 28 L192 48 L220 50 L224 72 Z'
+            }
+            fill={paintHex}
+            stroke="#0f172a"
+            strokeWidth="2.5"
+          />
+          <path
+            d="M108 33 L138 33 L138 48 L92 48 Z"
+            fill="#1e293b"
+          />
+          <path
+            d="M144 33 L166 33 L182 48 L144 48 Z"
+            fill="#1e293b"
+          />
+          {category === 'rally_car' && (
+            <path d="M210 48 L226 32 L232 34 L220 49 Z" fill="#f97316" />
+          )}
+          <circle cx="76" cy="78" r="17" fill="#111317" stroke="#334155" strokeWidth="3" />
+          <circle cx="76" cy="78" r="8" fill="#cbd5e1" />
+          <circle cx="186" cy="78" r="17" fill="#111317" stroke="#334155" strokeWidth="3" />
+          <circle cx="186" cy="78" r="8" fill="#cbd5e1" />
+        </g>
+      )}
+
+      {isBike && (
+        <g>
+          {/* Rear swingarm & main chassis frame */}
+          <path
+            d="M84 74 L126 56 L168 74 M126 56 L112 36 L146 42 L176 54"
+            fill="none"
+            stroke="#334155"
+            strokeWidth="4.5"
+            strokeLinecap="round"
+          />
+          {/* Front telescopic fork & handlebars */}
+          <line x1="84" y1="74" x2="108" y2="26" stroke="#94a3b8" strokeWidth="4.5" />
+          <line x1="100" y1="26" x2="118" y2="26" stroke="#e2e8f0" strokeWidth="4" />
+          {/* Fuel tank & sculpted body fairing */}
+          <path
+            d="M104 38 Q124 28 144 42 L140 54 L108 52 Z"
+            fill={paintHex}
+            stroke="#0f172a"
+            strokeWidth="2"
+          />
+          {/* Saddle */}
+          <path d="M138 44 Q158 46 178 42 L180 50 L140 52 Z" fill="#18181b" />
+          {/* High front mudguard & engine block */}
+          <path
+            d={category === 'offroad_bike' ? 'M64 44 Q82 38 100 44' : 'M66 56 Q84 48 98 56'}
+            fill="none"
+            stroke={paintHex}
+            strokeWidth="5"
+            strokeLinecap="round"
+          />
+          <rect x="116" y="54" width="24" height="18" rx="3" fill="#475569" />
+          <line x1="138" y1="68" x2="184" y2="58" stroke="#cbd5e1" strokeWidth="4.5" strokeLinecap="round" />
+          {/* Front & rear spoked wheels */}
+          <circle cx="84" cy="74" r="20" fill="none" stroke="#111317" strokeWidth="7" />
+          <circle cx="84" cy="74" r="14" fill="none" stroke="#64748b" strokeWidth="2" />
+          <circle cx="84" cy="74" r="4" fill="#cbd5e1" />
+          <circle cx="172" cy="74" r="20" fill="none" stroke="#111317" strokeWidth="7" />
+          <circle cx="172" cy="74" r="14" fill="none" stroke="#64748b" strokeWidth="2" />
+          <circle cx="172" cy="74" r="4" fill="#cbd5e1" />
         </g>
       )}
 

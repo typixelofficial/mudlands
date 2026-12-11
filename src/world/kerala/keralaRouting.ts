@@ -110,7 +110,14 @@ export function getRoutingVehicleClass(
   ) {
     return 'heavy_truck';
   }
-  if (category === 'jeep_4x4' || category === 'pickup_truck' || category === 'tractor') {
+  if (
+    category === 'jeep_4x4' ||
+    category === 'pickup_truck' ||
+    category === 'tractor' ||
+    category === 'offroad_bike' ||
+    category === 'adventure_moto' ||
+    category === 'rally_car'
+  ) {
     return 'light_4x4';
   }
   return 'standard';

@@ -1,6 +1,30 @@
 export type HornStyleId = 'factory' | 'kerala_bus' | 'rally_twin' | 'expedition_low';
+export type TyreProfileId = 'tyre_all_terrain' | 'tyre_mud_terrain' | 'tyre_rally_gravel' | 'tyre_highway_tour';
+export type BumperStyleId = 'bumper_stock' | 'bumper_steel_bullbar' | 'bumper_winch_heavy' | 'bumper_stubby_crawler';
+export type HeadlightStyleId = 'hl_halogen' | 'hl_led_halo' | 'hl_amber_rally' | 'hl_quad_bar';
+export type ExhaustStyleId = 'exh_stock' | 'exh_snorkel_stack' | 'exh_dual_chrome' | 'exh_rally_side';
+export type MirrorStyleId = 'mir_stock' | 'mir_vintage_chrome' | 'mir_wide_tow' | 'mir_rally_aero';
 
-export interface VehicleCustomization {
+export interface VehiclePartBuild {
+  paintId: string;
+  decalId: string;
+  rimId: string;
+  tyreId: TyreProfileId;
+  suspensionLiftIn: 0 | 2 | 4 | 6;
+  bumperId: BumperStyleId;
+  headlightStyleId: HeadlightStyleId;
+  interiorThemeId: string;
+  hornId: HornStyleId;
+  roofRack: boolean;
+  bullbarTrim: boolean;
+  rollCage: boolean;
+  winchMount: boolean;
+  exhaustId: ExhaustStyleId;
+  mirrorStyleId: MirrorStyleId;
+  mudguards: boolean;
+}
+
+export interface VehicleCustomization extends Partial<VehiclePartBuild> {
   paintId: string;
   decalId: string;
   rimId: string;
@@ -9,6 +33,7 @@ export interface VehicleCustomization {
   roofRack: boolean;
   bullbarTrim: boolean;
   ownedCosmetics: string[];
+  perVehicleBuilds?: Record<string, Partial<VehiclePartBuild>>;
 }
 
 export interface MobileControlSettings {
@@ -188,17 +213,32 @@ export const DEFAULT_VEHICLE_CUSTOMIZATION: VehicleCustomization = {
   paintId: 'paint_olive_expedition',
   decalId: 'decal_none',
   rimId: 'rim_steel_gunmetal',
+  tyreId: 'tyre_all_terrain',
+  suspensionLiftIn: 0,
+  bumperId: 'bumper_stock',
+  headlightStyleId: 'hl_halogen',
   interiorThemeId: 'interior_charcoal_utilitarian',
   hornId: 'factory',
   roofRack: false,
   bullbarTrim: false,
+  rollCage: false,
+  winchMount: false,
+  exhaustId: 'exh_stock',
+  mirrorStyleId: 'mir_stock',
+  mudguards: true,
   ownedCosmetics: [
     'paint_olive_expedition',
     'decal_none',
     'rim_steel_gunmetal',
+    'tyre_all_terrain',
+    'bumper_stock',
+    'hl_halogen',
+    'exh_stock',
+    'mir_stock',
     'interior_charcoal_utilitarian',
     'horn_factory',
   ],
+  perVehicleBuilds: {},
 };
 
 export const DEFAULT_MOBILE_SETTINGS: MobileControlSettings = {

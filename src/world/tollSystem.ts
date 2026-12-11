@@ -95,6 +95,15 @@ export function formatVehicleCategoryLabel(category: VehicleCategory): string {
   switch (category) {
     case 'jeep_4x4':
       return '4x4 Off-Road Jeep';
+    case 'classic_car':
+      return 'Classic Indian Sedan';
+    case 'rally_car':
+      return 'Off-Road Rally Car';
+    case 'street_car':
+      return 'Modified Street GT';
+    case 'offroad_bike':
+    case 'adventure_moto':
+      return 'Two-Wheeler Motorcycle';
     case 'pickup_truck':
       return '4x4 Estate Pickup';
     case 'tractor':
@@ -186,7 +195,10 @@ export function evaluateTollQrDetection(params: {
   const [px, py, pz] = params.playerPos;
   const [fx, , fz] = params.playerForward;
   const [rx, , rz] = params.playerRight;
-  const isOpenCab = params.vehicleCategory === 'tractor';
+  const isOpenCab =
+    params.vehicleCategory === 'tractor' ||
+    params.vehicleCategory === 'offroad_bike' ||
+    params.vehicleCategory === 'adventure_moto';
   const windowOpenEnough = isOpenCab || params.rightWindowOpen >= 0.55;
   const vehicleStopped = Math.abs(params.speedKmh) <= 8.5;
 

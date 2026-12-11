@@ -1,9 +1,11 @@
 import 'dotenv/config';
 import express from 'express';
+import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { WebSocketServer, type WebSocket } from 'ws';
 import { createServer as createViteServer } from 'vite';
 import type {
   AnalyticsSummary,
@@ -1558,6 +1560,106 @@ async function startServer() {
     res.json({ ok: true, stats, config: store.keralaMapConfig });
   });
 
+  // -------- OFFICIAL YOUTUBE DATA API v3 SERVER PROXY (NO SCRAPING / NO KEY EXPOSURE) --------
+
+  app.get('/api/youtube/status', (_req, res) => {
+    res.json({
+      configured: Boolean(process.env.YOUTUBE_API_KEY && process.env.YOUTUBE_API_KEY.trim().length > 10),
+    });
+  });
+
+  app.get('/api/youtube/search', async (req, res) => {
+    const apiKey = (process.env.YOUTUBE_API_KEY || '').trim();
+    if (!apiKey) {
+      res.json({
+        configured: false,
+        items: [],
+        message: 'YOUTUBE_API_KEY is not configured on the server. Paste any YouTube video URL or 11-character video ID directly to play via official embed.',
+      });
+      return;
+    }
+
+    const rawQ = typeof req.query.q === 'string' ? req.query.q : '';
+    const q = sanitizeText(rawQ, 120);
+    if (!q) {
+      res.status(400).json({ configured: true, items: [], error: 'Search query is required.' });
+      return;
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    try {
+      const url = new URL('https://www.googleapis.com/youtube/v3/search');
+      url.searchParams.set('part', 'snippet');
+      url.searchParams.set('type', 'video');
+      url.searchParams.set('videoEmbeddable', 'true');
+      url.searchParams.set('maxResults', '8');
+      url.searchParams.set('q', q);
+      url.searchParams.set('key', apiKey);
+
+      const ytRes = await fetch(url.toString(), { signal: controller.signal });
+      if (!ytRes.ok) {
+        res.status(502).json({
+          configured: true,
+          items: [],
+          error: `YouTube API returned HTTP ${ytRes.status}.`,
+        });
+        return;
+      }
+      const data = (await ytRes.json()) as {
+        items?: Array<{
+          id?: { videoId?: string };
+          snippet?: {
+            title?: string;
+            channelTitle?: string;
+            thumbnails?: { medium?: { url?: string }; default?: { url?: string } };
+          };
+        }>;
+      };
+      const items = (data.items ?? [])
+        .filter((it) => typeof it.id?.videoId === 'string' && /^[A-Za-z0-9_-]{11}$/.test(it.id.videoId))
+        .map((it) => ({
+          videoId: it.id!.videoId!,
+          title: sanitizeText(it.snippet?.title ?? 'YouTube Video', 120),
+          channelTitle: sanitizeText(it.snippet?.channelTitle ?? 'YouTube', 60),
+          thumbnail:
+            it.snippet?.thumbnails?.medium?.url || it.snippet?.thumbnails?.default?.url || '',
+        }));
+      res.json({ configured: true, items });
+    } catch {
+      res.status(504).json({
+        configured: true,
+        items: [],
+        error: 'YouTube search timed out or failed.',
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+  });
+
+  // -------- 3D VEHICLE GLB/GLTF MODELS (EXPLICIT BINARY SERVING + 404 GUARD) --------
+  const publicModelsDir = path.resolve(__dirname, 'public', 'models');
+  const distModelsDir = path.resolve(__dirname, 'dist', 'models');
+  const activeModelsDir = IS_PROD && fs.existsSync(distModelsDir) ? distModelsDir : publicModelsDir;
+  app.use(
+    '/models',
+    express.static(activeModelsDir, {
+      fallthrough: true,
+      maxAge: IS_PROD ? '7d' : 0,
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('.glb')) {
+          res.setHeader('Content-Type', 'model/gltf-binary');
+        } else if (filePath.endsWith('.gltf')) {
+          res.setHeader('Content-Type', 'model/gltf+json');
+        }
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+      },
+    }),
+    (_req, res) => {
+      res.status(404).json({ error: '3D model asset not found.' });
+    }
+  );
+
   // -------- VITE DEV MIDDLEWARE / PRODUCTION STATIC --------
 
   if (!IS_PROD) {
@@ -1574,7 +1676,223 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  // -------- HTTP + SMARTPHONE COMPANION JOYSTICK WEBSOCKET RELAY (/ws/controller) --------
+
+  const httpServer = http.createServer(app);
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
+
+  interface ControllerRoom {
+    code: string;
+    host: WebSocket | null;
+    controller: WebSocket | null;
+    deviceName: string | null;
+    lastActivityMs: number;
+  }
+
+  const controllerRooms = new Map<string, ControllerRoom>();
+  const ALLOWED_CONTROLLER_ACTIONS = new Set([
+    'shift_up',
+    'shift_down',
+    'gear_r',
+    'gear_n',
+    'horn_down',
+    'horn_up',
+    'camera_cycle',
+    'rear_cam',
+    'headlights',
+  ]);
+  const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+  function generateRoomCode(): string {
+    const bytes = crypto.randomBytes(6);
+    let out = '';
+    for (let i = 0; i < 6; i++) {
+      out += ROOM_ALPHABET[bytes[i] % ROOM_ALPHABET.length];
+    }
+    return controllerRooms.has(out) ? generateRoomCode() : out;
+  }
+
+  function safeSend(ws: WebSocket | null | undefined, payload: Record<string, unknown>): void {
+    if (ws && ws.readyState === 1) {
+      ws.send(JSON.stringify(payload));
+    }
+  }
+
+  // Periodic cleanup for idle rooms (30-minute TTL)
+  const roomGcTimer = setInterval(() => {
+    const cutoff = Date.now() - 30 * 60 * 1000;
+    for (const [code, room] of controllerRooms.entries()) {
+      if (room.lastActivityMs < cutoff || (!room.host && !room.controller)) {
+        controllerRooms.delete(code);
+      }
+    }
+  }, 60_000);
+  roomGcTimer.unref?.();
+
+  httpServer.on('upgrade', (req, socket, head) => {
+    try {
+      const parsed = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+      if (parsed.pathname !== '/ws/controller') {
+        return; // Let non-controller upgrades pass through untouched
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit('connection', ws, req);
+      });
+    } catch {
+      socket.destroy();
+    }
+  });
+
+  wss.on('connection', (ws) => {
+    let attachedRoomCode: string | null = null;
+    let role: 'host' | 'controller' | null = null;
+
+    ws.on('message', (raw) => {
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(raw.toString('utf8')) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      const type = typeof msg.type === 'string' ? msg.type : '';
+      if (type === 'create_room') {
+        // Detach any old room if host reconnects
+        if (attachedRoomCode && role === 'host') {
+          const old = controllerRooms.get(attachedRoomCode);
+          if (old && old.host === ws) old.host = null;
+        }
+        const requested =
+          typeof msg.roomCode === 'string' && /^[A-Z0-9]{6}$/.test(msg.roomCode.toUpperCase())
+            ? msg.roomCode.toUpperCase()
+            : null;
+        const code = requested && !controllerRooms.get(requested)?.host ? requested : generateRoomCode();
+        const existing = controllerRooms.get(code);
+        const room: ControllerRoom = existing
+          ? { ...existing, host: ws, lastActivityMs: Date.now() }
+          : { code, host: ws, controller: null, deviceName: null, lastActivityMs: Date.now() };
+        controllerRooms.set(code, room);
+        attachedRoomCode = code;
+        role = 'host';
+        safeSend(ws, {
+          type: 'room_created',
+          roomCode: code,
+          controllerConnected: Boolean(room.controller),
+          deviceName: room.deviceName,
+        });
+        if (room.controller) {
+          safeSend(room.controller, { type: 'host_connected', roomCode: code });
+        }
+        return;
+      }
+
+      if (type === 'join_room') {
+        const rawCode = typeof msg.roomCode === 'string' ? msg.roomCode.trim().toUpperCase() : '';
+        if (!/^[A-Z0-9]{6}$/.test(rawCode)) {
+          safeSend(ws, { type: 'error', message: 'Invalid 6-character room code.' });
+          return;
+        }
+        const room = controllerRooms.get(rawCode);
+        if (!room || !room.host) {
+          safeSend(ws, { type: 'error', message: 'Game session not found. Check room code on screen.' });
+          return;
+        }
+        if (room.controller && room.controller !== ws) {
+          safeSend(room.controller, { type: 'replaced' });
+          try {
+            room.controller.close();
+          } catch {
+            // ignore
+          }
+        }
+        const deviceName = sanitizeText(msg.deviceName, 40) || 'Smartphone Controller';
+        room.controller = ws;
+        room.deviceName = deviceName;
+        room.lastActivityMs = Date.now();
+        attachedRoomCode = rawCode;
+        role = 'controller';
+
+        safeSend(ws, { type: 'joined', roomCode: rawCode });
+        safeSend(room.host, {
+          type: 'controller_connected',
+          roomCode: rawCode,
+          deviceName,
+        });
+        return;
+      }
+
+      if (!attachedRoomCode) return;
+      const room = controllerRooms.get(attachedRoomCode);
+      if (!room) return;
+      room.lastActivityMs = Date.now();
+
+      if (type === 'control_input' && role === 'controller' && room.host) {
+        const steer =
+          typeof msg.steer === 'number' && Number.isFinite(msg.steer)
+            ? Math.max(-1, Math.min(1, msg.steer))
+            : 0;
+        const throttle =
+          typeof msg.throttle === 'number' && Number.isFinite(msg.throttle)
+            ? Math.max(0, Math.min(1, msg.throttle))
+            : 0;
+        const brake =
+          typeof msg.brake === 'number' && Number.isFinite(msg.brake)
+            ? Math.max(0, Math.min(1, msg.brake))
+            : 0;
+        const reverse =
+          typeof msg.reverse === 'number' && Number.isFinite(msg.reverse)
+            ? Math.max(0, Math.min(1, msg.reverse))
+            : 0;
+        const handbrake = Boolean(msg.handbrake);
+        safeSend(room.host, {
+          type: 'control_input',
+          steer,
+          throttle,
+          brake,
+          reverse,
+          handbrake,
+        });
+        return;
+      }
+
+      if (type === 'action' && role === 'controller' && room.host) {
+        const action = typeof msg.action === 'string' ? msg.action : '';
+        if (!ALLOWED_CONTROLLER_ACTIONS.has(action)) return;
+        safeSend(room.host, { type: 'action', action });
+        return;
+      }
+
+      if (type === 'telemetry' && role === 'host' && room.controller) {
+        safeSend(room.controller, {
+          type: 'telemetry',
+          speedKmh: typeof msg.speedKmh === 'number' ? Math.round(msg.speedKmh) : 0,
+          gear: typeof msg.gear === 'number' ? msg.gear : 1,
+          rpm: typeof msg.rpm === 'number' ? Math.round(msg.rpm) : 0,
+          fuelPct: typeof msg.fuelPct === 'number' ? Math.round(msg.fuelPct) : 100,
+          vehicleName: sanitizeText(msg.vehicleName, 40),
+        });
+      }
+    });
+
+    ws.on('close', () => {
+      if (!attachedRoomCode) return;
+      const room = controllerRooms.get(attachedRoomCode);
+      if (!room) return;
+      if (role === 'controller' && room.controller === ws) {
+        room.controller = null;
+        room.deviceName = null;
+        safeSend(room.host, { type: 'controller_disconnected', roomCode: attachedRoomCode });
+      } else if (role === 'host' && room.host === ws) {
+        room.host = null;
+        safeSend(room.controller, { type: 'host_disconnected', roomCode: attachedRoomCode });
+      }
+      if (!room.host && !room.controller) {
+        controllerRooms.delete(attachedRoomCode);
+      }
+    });
+  });
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`[MUDLANDS] Server listening on http://0.0.0.0:${PORT} (${IS_PROD ? 'production' : 'development'})`);
   });
 }

@@ -25,7 +25,7 @@ import {
   type WiperMode,
 } from '../types/game';
 import { STARTING_MONEY_INR } from '../storage/indexedDb';
-import { getVehicleConfigById } from '../physics/vehicleConfig';
+import { getVehicleConfigById, STARTER_UNLOCKED_VEHICLE_IDS } from '../physics/vehicleConfig';
 import { getLevelFromXp, getMissionById } from '../world/missions';
 import type { SignalApproachStatus } from '../world/trafficSystem';
 import type { ActiveTollProximity } from '../world/tollSystem';
@@ -88,10 +88,12 @@ interface DiscoveryToast {
   description: string;
 }
 
-const VALID_CAMERAS: CameraMode[] = ['cockpit', 'chase'];
+const VALID_CAMERAS: CameraMode[] = ['cockpit', 'chase', 'rear_cam'];
 
 function normalizeSavedCamera(raw: string): CameraMode {
-  return raw === 'chase' ? 'chase' : 'cockpit';
+  if (raw === 'chase') return 'chase';
+  if (raw === 'rear_cam') return 'rear_cam';
+  return 'cockpit';
 }
 
 export interface CustomMusicTrack {
@@ -100,6 +102,9 @@ export interface CustomMusicTrack {
   artist: string;
   url: string;
 }
+
+export type InfotainmentTab = 'home' | 'music' | 'youtube' | 'nav' | 'bluetooth' | 'gauges';
+export type MusicRepeatMode = 'off' | 'all' | 'one';
 
 export type ActivePanelType =
   | 'none'
@@ -113,7 +118,8 @@ export type ActivePanelType =
   | 'phone'
   | 'missions'
   | 'garage'
-  | 'kerala_map';
+  | 'kerala_map'
+  | 'infotainment';
 
 export interface WinchActionCommand {
   id: number;
@@ -176,8 +182,22 @@ interface GameState {
   musicPlaying: boolean;
   musicTrackIndex: number;
   musicVolume: number;
+  musicShuffle: boolean;
+  musicRepeat: MusicRepeatMode;
   musicPanelOpen: boolean;
   customTracks: CustomMusicTrack[];
+  // Smart Vehicle Infotainment, Rear Camera & Smartphone Joystick
+  infotainmentTab: InfotainmentTab;
+  cockpitDashFocus: boolean;
+  youtubeVideoId: string | null;
+  youtubeVideoTitle: string;
+  youtubeMinimized: boolean;
+  rearCamAutoReverse: boolean;
+  prevCameraBeforeReverse: CameraMode | null;
+  controllerRoomCode: string | null;
+  controllerConnected: boolean;
+  controllerDeviceName: string | null;
+  bluetoothGamepadName: string | null;
   hudCollapsed: boolean;
   activePanel: ActivePanelType;
   touchControlsOverride: 'auto' | 'on' | 'off';
@@ -258,11 +278,23 @@ interface GameState {
   setAnalyticsConsent: (consent: AnalyticsConsentStatus) => void;
   purchaseAndEquipCosmetic: (
     itemId: string,
-    slot: 'paint' | 'decal' | 'rim' | 'interior' | 'horn' | 'roofRack' | 'bullbarTrim',
+    slot:
+      | 'paint'
+      | 'decal'
+      | 'rim'
+      | 'interior'
+      | 'horn'
+      | 'roofRack'
+      | 'bullbarTrim'
+      | 'rollCage'
+      | 'winchMount'
+      | 'mudguards',
     costInr: number,
     hornValue?: HornStyleId
   ) => boolean;
-  toggleAccessory: (accessory: 'roofRack' | 'bullbarTrim') => void;
+  toggleAccessory: (
+    accessory: 'roofRack' | 'bullbarTrim' | 'rollCage' | 'winchMount' | 'mudguards'
+  ) => void;
   toggleEngineIgnition: () => void;
   setEngineIgnition: (on: boolean) => void;
   setWiperMode: (mode: WiperMode) => void;
@@ -285,9 +317,27 @@ interface GameState {
   prevMusicTrack: (totalTracks: number) => void;
   selectMusicTrack: (index: number) => void;
   setMusicVolume: (volume: number) => void;
+  toggleMusicShuffle: () => void;
+  cycleMusicRepeat: () => void;
   toggleMusicPanel: () => void;
   setMusicPanelOpen: (open: boolean) => void;
   addCustomMusicTracks: (tracks: CustomMusicTrack[]) => void;
+  openInfotainment: (tab?: InfotainmentTab) => void;
+  setInfotainmentTab: (tab: InfotainmentTab) => void;
+  setCockpitDashFocus: (focused: boolean) => void;
+  toggleCockpitDashFocus: () => void;
+  setYoutubeVideo: (videoId: string | null, title?: string) => void;
+  setYoutubeMinimized: (minimized: boolean) => void;
+  toggleRearCamera: () => void;
+  setRearCamAutoReverse: (enabled: boolean) => void;
+  engageAutoReverseCamera: () => void;
+  restoreCameraAfterReverse: () => void;
+  setControllerStatus: (status: {
+    roomCode?: string | null;
+    connected?: boolean;
+    deviceName?: string | null;
+  }) => void;
+  setBluetoothGamepadName: (name: string | null) => void;
   setHudCollapsed: (collapsed: boolean) => void;
   togglePanel: (panel: Exclude<ActivePanelType, 'none'>) => void;
   openPanel: (panel: ActivePanelType) => void;
@@ -608,8 +658,21 @@ export const useGameStore = create<GameState>((set, get) => ({
   musicPlaying: false,
   musicTrackIndex: 0,
   musicVolume: 0.55,
+  musicShuffle: false,
+  musicRepeat: 'all',
   musicPanelOpen: false,
   customTracks: [],
+  infotainmentTab: 'music',
+  cockpitDashFocus: false,
+  youtubeVideoId: null,
+  youtubeVideoTitle: '',
+  youtubeMinimized: false,
+  rearCamAutoReverse: true,
+  prevCameraBeforeReverse: null,
+  controllerRoomCode: null,
+  controllerConnected: false,
+  controllerDeviceName: null,
+  bluetoothGamepadName: null,
   hudCollapsed: false,
   activePanel: 'none',
   touchControlsOverride: 'auto',
@@ -686,11 +749,17 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Auto-engage intermittent wipers when monsoon rain starts if currently off
       wiperMode: weather === 'rain' && s.wiperMode === 0 ? 2 : s.wiperMode,
     })),
-  setCameraMode: (cameraMode) => set({ cameraMode: normalizeSavedCamera(cameraMode) }),
+  setCameraMode: (cameraMode) =>
+    set({
+      cameraMode: normalizeSavedCamera(cameraMode),
+      prevCameraBeforeReverse: null,
+      cockpitDashFocus: false,
+    }),
   cycleCameraMode: () =>
     set((s) => {
-      const idx = VALID_CAMERAS.indexOf(s.cameraMode);
-      return { cameraMode: VALID_CAMERAS[(idx + 1) % VALID_CAMERAS.length] };
+      // Standard C toggle cycles cleanly between cockpit & chase (rear_cam has dedicated button + auto-reverse)
+      const next: CameraMode = s.cameraMode === 'cockpit' ? 'chase' : 'cockpit';
+      return { cameraMode: next, prevCameraBeforeReverse: null, cockpitDashFocus: false };
     }),
   adjustChaseZoom: (delta) =>
     set((s) => ({
@@ -762,6 +831,9 @@ export const useGameStore = create<GameState>((set, get) => ({
       else if (slot === 'horn' && hornValue) nextCustom.hornId = hornValue;
       else if (slot === 'roofRack') nextCustom.roofRack = true;
       else if (slot === 'bullbarTrim') nextCustom.bullbarTrim = true;
+      else if (slot === 'rollCage') nextCustom.rollCage = true;
+      else if (slot === 'winchMount') nextCustom.winchMount = true;
+      else if (slot === 'mudguards') nextCustom.mudguards = true;
 
       return {
         moneyInr: s.moneyInr - cost,
@@ -820,15 +892,27 @@ export const useGameStore = create<GameState>((set, get) => ({
   toggleMusicPlay: () => set((s) => ({ musicPlaying: !s.musicPlaying })),
   setMusicPlaying: (musicPlaying) => set({ musicPlaying }),
   nextMusicTrack: (totalTracks) =>
-    set((s) => ({
-      musicTrackIndex: totalTracks > 0 ? (s.musicTrackIndex + 1) % totalTracks : 0,
-    })),
+    set((s) => {
+      if (totalTracks <= 0) return { musicTrackIndex: 0 };
+      if (s.musicRepeat === 'one') return { musicTrackIndex: s.musicTrackIndex };
+      if (s.musicShuffle && totalTracks > 1) {
+        let next = Math.floor(Math.random() * totalTracks);
+        if (next === s.musicTrackIndex) next = (next + 1) % totalTracks;
+        return { musicTrackIndex: next };
+      }
+      return { musicTrackIndex: (s.musicTrackIndex + 1) % totalTracks };
+    }),
   prevMusicTrack: (totalTracks) =>
     set((s) => ({
       musicTrackIndex: totalTracks > 0 ? (s.musicTrackIndex - 1 + totalTracks) % totalTracks : 0,
     })),
   selectMusicTrack: (index) => set({ musicTrackIndex: Math.max(0, index), musicPlaying: true }),
   setMusicVolume: (musicVolume) => set({ musicVolume: Math.max(0, Math.min(1, musicVolume)) }),
+  toggleMusicShuffle: () => set((s) => ({ musicShuffle: !s.musicShuffle })),
+  cycleMusicRepeat: () =>
+    set((s) => ({
+      musicRepeat: s.musicRepeat === 'all' ? 'one' : s.musicRepeat === 'one' ? 'off' : 'all',
+    })),
   toggleMusicPanel: () => set((s) => ({ musicPanelOpen: !s.musicPanelOpen })),
   setMusicPanelOpen: (musicPanelOpen) => set({ musicPanelOpen }),
   addCustomMusicTracks: (tracks) =>
@@ -837,6 +921,64 @@ export const useGameStore = create<GameState>((set, get) => ({
       musicTrackIndex: 4 + s.customTracks.length,
       musicPlaying: true,
     })),
+  openInfotainment: (tab) =>
+    set((s) => ({
+      activePanel: 'infotainment',
+      infotainmentTab: tab ?? s.infotainmentTab,
+      musicPanelOpen: false,
+      phoneState: s.activePanel === 'phone' ? 'stowing' : s.phoneState,
+    })),
+  setInfotainmentTab: (infotainmentTab) => set({ infotainmentTab }),
+  setCockpitDashFocus: (cockpitDashFocus) => set({ cockpitDashFocus }),
+  toggleCockpitDashFocus: () => set((s) => ({ cockpitDashFocus: !s.cockpitDashFocus })),
+  setYoutubeVideo: (videoId, title) =>
+    set((s) => ({
+      youtubeVideoId: videoId,
+      youtubeVideoTitle: title ?? (videoId ? s.youtubeVideoTitle : ''),
+      // Pause built-in FM stereo when starting YouTube playback so audio never clashes
+      musicPlaying: videoId ? false : s.musicPlaying,
+    })),
+  setYoutubeMinimized: (youtubeMinimized) => set({ youtubeMinimized }),
+  toggleRearCamera: () =>
+    set((s) => {
+      if (s.cameraMode === 'rear_cam') {
+        const restore = s.prevCameraBeforeReverse && s.prevCameraBeforeReverse !== 'rear_cam'
+          ? s.prevCameraBeforeReverse
+          : 'cockpit';
+        return { cameraMode: restore, prevCameraBeforeReverse: null };
+      }
+      return {
+        cameraMode: 'rear_cam',
+        prevCameraBeforeReverse: s.cameraMode,
+      };
+    }),
+  setRearCamAutoReverse: (rearCamAutoReverse) => set({ rearCamAutoReverse }),
+  engageAutoReverseCamera: () =>
+    set((s) => {
+      if (!s.rearCamAutoReverse || s.cameraMode === 'rear_cam') return s;
+      return {
+        cameraMode: 'rear_cam',
+        prevCameraBeforeReverse: s.cameraMode,
+      };
+    }),
+  restoreCameraAfterReverse: () =>
+    set((s) => {
+      if (s.cameraMode !== 'rear_cam' || !s.prevCameraBeforeReverse) return s;
+      return {
+        cameraMode: s.prevCameraBeforeReverse,
+        prevCameraBeforeReverse: null,
+      };
+    }),
+  setControllerStatus: (status) =>
+    set((s) => ({
+      controllerRoomCode:
+        status.roomCode !== undefined ? status.roomCode : s.controllerRoomCode,
+      controllerConnected:
+        status.connected !== undefined ? status.connected : s.controllerConnected,
+      controllerDeviceName:
+        status.deviceName !== undefined ? status.deviceName : s.controllerDeviceName,
+    })),
+  setBluetoothGamepadName: (bluetoothGamepadName) => set({ bluetoothGamepadName }),
   setHudCollapsed: (collapsed) => set({ hudCollapsed: collapsed }),
   togglePanel: (panel) =>
     set((s) => {
@@ -1049,10 +1191,20 @@ export const useGameStore = create<GameState>((set, get) => ({
 
   selectVehicle: (vehicleId) => {
     const state = get();
-    if (!state.career.unlockedVehicles.includes(vehicleId)) return false;
     const cfg = getVehicleConfigById(vehicleId);
+    const owned =
+      cfg.priceInr === 0 ||
+      STARTER_UNLOCKED_VEHICLE_IDS.includes(cfg.id) ||
+      state.career.unlockedVehicles.includes(cfg.id);
+    if (!owned) return false;
     set((s) => ({
       activeVehicleId: cfg.id,
+      career: s.career.unlockedVehicles.includes(cfg.id)
+        ? s.career
+        : {
+            ...s.career,
+            unlockedVehicles: [...s.career.unlockedVehicles, cfg.id],
+          },
       spawnOverride: {
         position: [s.telemetry.position[0], s.telemetry.position[1] + 0.6, s.telemetry.position[2]],
         yaw: (-s.telemetry.headingDeg * Math.PI) / 180,
@@ -1719,10 +1871,21 @@ export const useGameStore = create<GameState>((set, get) => ({
             ...createDefaultCareerState(),
             ...data.career,
             unlockedVehicles: Array.from(
-              new Set(['malabar-4x4-mk1', ...(data.career.unlockedVehicles ?? [])])
+              new Set([
+                ...STARTER_UNLOCKED_VEHICLE_IDS,
+                ...(data.career.unlockedVehicles ?? []),
+              ])
             ),
           }
-        : createDefaultCareerState(),
+        : {
+            ...createDefaultCareerState(),
+            unlockedVehicles: Array.from(
+              new Set([
+                ...STARTER_UNLOCKED_VEHICLE_IDS,
+                ...createDefaultCareerState().unlockedVehicles,
+              ])
+            ),
+          },
       customization: data.customization
         ? {
             ...DEFAULT_VEHICLE_CUSTOMIZATION,
@@ -1733,10 +1896,12 @@ export const useGameStore = create<GameState>((set, get) => ({
                 ...(data.customization.ownedCosmetics ?? []),
               ])
             ),
+            perVehicleBuilds: { ...(data.customization.perVehicleBuilds ?? {}) },
           }
         : {
             ...DEFAULT_VEHICLE_CUSTOMIZATION,
             ownedCosmetics: [...DEFAULT_VEHICLE_CUSTOMIZATION.ownedCosmetics],
+            perVehicleBuilds: {},
           },
       mobileSettings: data.mobileSettings
         ? { ...DEFAULT_MOBILE_SETTINGS, ...data.mobileSettings }

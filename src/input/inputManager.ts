@@ -27,6 +27,14 @@ class InputManager {
   private touchSteerHeld = false;
   private touchHandbrake = false;
 
+  // Remote Smartphone Companion Joystick state (WebSocket /ws/controller)
+  private remoteThrottle = 0;
+  private remoteReverse = 0;
+  private remoteBrake = 0;
+  private remoteSteer = 0;
+  private remoteHandbrake = false;
+  private remoteLastUpdateMs = 0;
+
   // Dedicated mobile camera-look gesture deltas (never interferes with steering/pedals)
   private pendingLookDx = 0;
   private pendingLookDy = 0;
@@ -197,6 +205,45 @@ class InputManager {
     this.touchHandbrake = active;
   }
 
+  /**
+   * Injects real-time normalized controls from the paired Smartphone Companion Joystick.
+   * Automatically auto-zeros after 1.5s without heartbeat so a dropped phone never sticks throttle.
+   */
+  setRemoteInput(data: {
+    steer?: number;
+    throttle?: number;
+    brake?: number;
+    reverse?: number;
+    handbrake?: boolean;
+  }): void {
+    if (typeof data.steer === 'number' && Number.isFinite(data.steer)) {
+      this.remoteSteer = Math.max(-1, Math.min(1, data.steer));
+    }
+    if (typeof data.throttle === 'number' && Number.isFinite(data.throttle)) {
+      this.remoteThrottle = Math.max(0, Math.min(1, data.throttle));
+    }
+    if (typeof data.brake === 'number' && Number.isFinite(data.brake)) {
+      this.remoteBrake = Math.max(0, Math.min(1, data.brake));
+    }
+    if (typeof data.reverse === 'number' && Number.isFinite(data.reverse)) {
+      this.remoteReverse = Math.max(0, Math.min(1, data.reverse));
+    }
+    if (typeof data.handbrake === 'boolean') {
+      this.remoteHandbrake = data.handbrake;
+    }
+    this.remoteLastUpdateMs = Date.now();
+    this.notifyDevice('gamepad');
+  }
+
+  clearRemoteInput(): void {
+    this.remoteSteer = 0;
+    this.remoteThrottle = 0;
+    this.remoteBrake = 0;
+    this.remoteReverse = 0;
+    this.remoteHandbrake = false;
+    this.remoteLastUpdateMs = 0;
+  }
+
   pushTouchLookDelta(dx: number, dy: number): void {
     this.notifyDevice('touch');
     this.pendingLookDx += dx;
@@ -290,13 +337,24 @@ class InputManager {
       }
     }
 
+    // Safety timeout: zero remote smartphone controls if signal goes silent > 1.5s
+    const remoteAlive =
+      this.remoteLastUpdateMs > 0 && Date.now() - this.remoteLastUpdateMs < 1500;
+    const rThrottle = remoteAlive ? this.remoteThrottle : 0;
+    const rReverse = remoteAlive ? this.remoteReverse : 0;
+    const rBrake = remoteAlive ? this.remoteBrake : 0;
+    const rSteer = remoteAlive ? this.remoteSteer : 0;
+    const rHandbrake = remoteAlive ? this.remoteHandbrake : false;
+
     const kbSteer = kbRight - kbLeft;
     const steer =
-      Math.abs(this.touchSteer) > 0.008
-        ? this.touchSteer
-        : Math.abs(kbSteer) > 0.01
-          ? kbSteer
-          : gpSteer;
+      Math.abs(rSteer) > 0.015
+        ? rSteer
+        : Math.abs(this.touchSteer) > 0.008
+          ? this.touchSteer
+          : Math.abs(kbSteer) > 0.01
+            ? kbSteer
+            : gpSteer;
 
     const shiftUp = this.queuedShiftUp || gpShiftUp;
     const shiftDown = this.queuedShiftDown || gpShiftDown;
@@ -308,12 +366,12 @@ class InputManager {
     this.queuedDirectGear = null;
 
     return {
-      throttle: Math.max(kbThrottle, this.touchThrottle, gpThrottle),
-      reverse: Math.max(kbReverse, this.touchReverse, gpReverse),
-      brake: Math.max(kbBrake, this.touchBrake, gpBrake),
+      throttle: Math.max(kbThrottle, this.touchThrottle, gpThrottle, rThrottle),
+      reverse: Math.max(kbReverse, this.touchReverse, gpReverse, rReverse),
+      brake: Math.max(kbBrake, this.touchBrake, gpBrake, rBrake),
       clutch: Math.max(kbClutch, this.touchClutch, gpClutch),
       steer: Math.max(-1, Math.min(1, steer)),
-      handbrake: kbHandbrake || this.touchHandbrake || gpHandbrake,
+      handbrake: kbHandbrake || this.touchHandbrake || gpHandbrake || rHandbrake,
       shiftUp,
       shiftDown,
       directGear,

@@ -5,14 +5,14 @@ import {
   createInteriorLeatherTexture,
   createRubberMatTexture,
 } from '../../world/textures';
-import { cabinMusicPlayer } from '../../audio/musicPlayer';
+import { BUILTIN_RADIO_TRACKS, cabinMusicPlayer } from '../../audio/musicPlayer';
 import { InstrumentClusterCanvas } from './InstrumentClusterCanvas';
 import { CabinStereoCanvas } from './CabinStereoCanvas';
 import { DriverRigModule, type DriverRigHandle } from './DriverRigModule';
 import { useGameStore } from '../../store/useGameStore';
 
-// Exact cockpit-space gear lever pivot (raised commercial-truck console so ENTIRE lever & bezel are visible!)
-const GEAR_BASE_POS = new THREE.Vector3(0.01, 0.55, -0.12);
+// Exact cockpit-space gear lever pivot (positioned cleanly below the floating center infotainment screen)
+const GEAR_BASE_POS = new THREE.Vector3(0.01, 0.49, -0.09);
 const _gearEuler = new THREE.Euler(0, 0, 0, 'XYZ');
 const _gearKnobWorld = new THREE.Vector3();
 
@@ -118,6 +118,7 @@ export const JeepInteriorModule = forwardRef<JeepInteriorHandle>(function JeepIn
     charmSwayX: 0,
     clusterTimer: 0,
     stereoTimer: 0,
+    forceStereoRefresh: false,
   });
 
   const { clusterCanvas, stereoCanvas, leatherTex, matTex, materials } = useMemo(() => {
@@ -197,6 +198,8 @@ export const JeepInteriorModule = forwardRef<JeepInteriorHandle>(function JeepIn
 
   useEffect(() => {
     return () => {
+      delete document.body.dataset.dashHover;
+      document.body.style.cursor = '';
       clusterCanvas.dispose();
       stereoCanvas.dispose();
       leatherTex.map.dispose();
@@ -269,7 +272,7 @@ export const JeepInteriorModule = forwardRef<JeepInteriorHandle>(function JeepIn
 
       // Exact cockpit-space gear knob position for driver's left shifting hand
       _gearEuler.set(a.gearPitch, 0, a.gearRoll, 'XYZ');
-      _gearKnobWorld.set(0, 0.265, 0).applyEuler(_gearEuler).add(GEAR_BASE_POS);
+      _gearKnobWorld.set(0, 0.205, 0).applyEuler(_gearEuler).add(GEAR_BASE_POS);
 
       // 4. 4x4 Transfer-Case Selector Lever
       const targetTransfer =
@@ -363,23 +366,42 @@ export const JeepInteriorModule = forwardRef<JeepInteriorHandle>(function JeepIn
         clusterCanvas.update(telemetry, odometerKm, seatBeltOn);
       }
 
-      // 10. Refresh Live 512x288 Center-Stack GPS Infotainment & Stereo Display at ~20Hz
+      // 10. Refresh Live 1024x576 Center-Stack Interactive Smart Infotainment Display at ~20Hz (or instantly on click)
       a.stereoTimer += dt;
-      if (a.stereoTimer >= 0.05) {
+      if (a.stereoTimer >= 0.05 || a.forceStereoRefresh) {
         a.stereoTimer = 0;
+        a.forceStereoRefresh = false;
         stereoCanvas.update({
           playing: musicPlaying,
           track: cabinMusicPlayer.getActiveTrackMeta(),
+          trackIndex: liveStore.musicTrackIndex,
           volume: musicVolume,
           muted: audioMuted,
+          shuffle: liveStore.musicShuffle,
+          repeat: liveStore.musicRepeat,
           elapsedSec: cabinMusicPlayer.getElapsedSeconds(),
+          durationSec: cabinMusicPlayer.getDurationSeconds(),
           spectrum: cabinMusicPlayer.sampleSpectrum(),
           powerOn: engineLit,
+          activeTab: liveStore.infotainmentTab,
+          dashFocused: liveStore.cockpitDashFocus,
           vehiclePos: telemetry.position,
           headingDeg: telemetry.headingDeg,
           speedKmh: telemetry.speedKmh,
+          rpm: telemetry.rpm,
+          maxRpm: telemetry.maxRpm,
+          gear: telemetry.gear,
+          fuelPct: telemetry.fuelPct,
+          coolantTempC: telemetry.coolantTempC,
+          healthPct: Math.max(0, 100 - telemetry.damagePct),
           drivetrain: telemetry.drivetrain,
-          navigationTargetId: useGameStore.getState().navigationTargetId,
+          navigationTargetId: liveStore.navigationTargetId,
+          youtubeVideoId: liveStore.youtubeVideoId,
+          youtubeVideoTitle: liveStore.youtubeVideoTitle,
+          controllerRoomCode: liveStore.controllerRoomCode,
+          controllerConnected: liveStore.controllerConnected,
+          controllerDeviceName: liveStore.controllerDeviceName,
+          customTracks: liveStore.customTracks,
         });
       }
     },
@@ -494,50 +516,104 @@ export const JeepInteriorModule = forwardRef<JeepInteriorHandle>(function JeepIn
           </mesh>
         </group>
 
-        {/* CENTER STACK: WIDE LIVE GPS INFOTAINMENT & CABIN STEREO TOUCHSCREEN + HVAC DIALS */}
-        <group position={[-0.03, 0.11, 0.165]} rotation={[0, 0.12, 0]}>
-          {/* Sculpted Piano-Black Infotainment Surround Bezel */}
-          <mesh material={materials.seatBolster}>
-            <boxGeometry args={[0.34, 0.29, 0.032]} />
+        {/* FLOATING WIDE 16:9 INTERACTIVE SMART INFOTAINMENT TOUCHSCREEN (angled cleanly toward RHD driver, 100% clear of gear lever & binnacle!) */}
+        <group position={[-0.07, 0.215, 0.155]} rotation={[-0.04, 0.28, 0]}>
+          {/* Mounting pedestal stalk into top dash */}
+          <mesh position={[0, -0.125, -0.025]} material={materials.darkRubber}>
+            <boxGeometry args={[0.14, 0.06, 0.05]} />
           </mesh>
-          {/* Live 512x288 GPS Navigation & Stereo Touchscreen */}
-          <mesh position={[0, 0.045, 0.018]}>
-            <planeGeometry args={[0.295, 0.166]} />
+          {/* Sleek Matte-Black Tablet Surround Bezel */}
+          <mesh material={materials.seatBolster}>
+            <boxGeometry args={[0.382, 0.228, 0.022]} />
+          </mesh>
+          {/* Thin Brushed Metallic Outer Edge Trim */}
+          <mesh position={[0, 0, -0.002]} material={materials.dashTrim}>
+            <boxGeometry args={[0.388, 0.234, 0.014]} />
+          </mesh>
+          {/* Live Interactive 1024x576 MUDLANDS OS Touchscreen (Direct UV Raycast Clicks!) */}
+          <mesh
+            position={[0, 0, 0.013]}
+            onPointerOver={(e) => {
+              e.stopPropagation();
+              document.body.dataset.dashHover = '1';
+              document.body.style.cursor = 'pointer';
+            }}
+            onPointerOut={() => {
+              delete document.body.dataset.dashHover;
+              document.body.style.cursor = '';
+            }}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (e.uv) {
+                stereoCanvas.handleUvClick(e.uv.x, e.uv.y);
+                animRef.current.forceStereoRefresh = true;
+              }
+            }}
+          >
+            <planeGeometry args={[0.36, 0.203]} />
             <meshStandardMaterial
               ref={stereoMatRef}
               map={stereoCanvas.texture}
               emissiveMap={stereoCanvas.texture}
               emissive="#ffffff"
-              emissiveIntensity={1.0}
-              roughness={0.16}
+              emissiveIntensity={1.08}
+              roughness={0.14}
               metalness={0.04}
             />
           </mesh>
-          {/* Stereo Rotary Volume & Tune Knobs */}
-          {[-0.125, 0.125].map((kx, i) => (
-            <mesh
-              key={`st-knob-${i}`}
-              position={[kx, -0.068, 0.022]}
-              rotation={[Math.PI / 2, 0, 0]}
-              material={materials.chrome}
-            >
-              <cylinderGeometry args={[0.013, 0.015, 0.018, 12]} />
-            </mesh>
-          ))}
+        </group>
+
+        {/* LOWER CENTER STACK: PHYSICAL STEREO ROTARY KNOBS, HVAC CLIMATE DIALS & ROCKER SWITCHES */}
+        <group position={[-0.05, 0.02, 0.168]} rotation={[0, 0.14, 0]}>
+          <mesh material={materials.seatBolster}>
+            <boxGeometry args={[0.32, 0.14, 0.028]} />
+          </mesh>
+          {/* Left Rotary Knob (Mute/Volume) & Right Rotary Knob (Next Track) */}
+          <mesh
+            position={[-0.12, 0.02, 0.02]}
+            rotation={[Math.PI / 2, 0, 0]}
+            material={materials.chrome}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              const s = useGameStore.getState();
+              s.setAudioMuted(!s.audioMuted);
+              animRef.current.forceStereoRefresh = true;
+            }}
+          >
+            <cylinderGeometry args={[0.014, 0.016, 0.018, 12]} />
+          </mesh>
+          <mesh
+            position={[0.12, 0.02, 0.02]}
+            rotation={[Math.PI / 2, 0, 0]}
+            material={materials.chrome}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              const s = useGameStore.getState();
+              s.nextMusicTrack(BUILTIN_RADIO_TRACKS.length + s.customTracks.length);
+              animRef.current.forceStereoRefresh = true;
+            }}
+          >
+            <cylinderGeometry args={[0.014, 0.016, 0.018, 12]} />
+          </mesh>
           {/* 3 Tactile HVAC Climate Dials */}
-          {[-0.068, 0, 0.068].map((kx, i) => (
+          {[-0.062, 0, 0.062].map((kx, i) => (
             <mesh
               key={`hvac-${i}`}
-              position={[kx, -0.072, 0.022]}
+              position={[kx, 0.018, 0.02]}
               rotation={[Math.PI / 2, 0, 0]}
               material={materials.dashTrim}
             >
-              <cylinderGeometry args={[0.017, 0.019, 0.018, 12]} />
+              <cylinderGeometry args={[0.016, 0.018, 0.018, 12]} />
             </mesh>
           ))}
           {/* 4 Illuminated Off-Road Auxiliary Rocker Switches */}
           {[-0.06, -0.02, 0.02, 0.06].map((sx, i) => (
-            <mesh key={`sw-${i}`} position={[sx, -0.115, 0.018]}>
+            <mesh key={`sw-${i}`} position={[sx, -0.036, 0.018]}>
               <boxGeometry args={[0.024, 0.015, 0.014]} />
               <meshStandardMaterial
                 color="#1c2026"
@@ -638,30 +714,30 @@ export const JeepInteriorModule = forwardRef<JeepInteriorHandle>(function JeepIn
 
       {/* === 4. COMPLETE VISIBLE H-PATTERN MANUAL GEAR LEVER, 4x4 TRANSFER & HANDBRAKE === */}
       <group name="Shifters-And-Handbrake">
-        {/* 5-Speed + R Manual Gear Shifter mounted high on console turret [0.01, 0.55, -0.12] */}
-        <group position={[0.01, 0.55, -0.12]}>
+        {/* 5-Speed + R Manual Gear Shifter mounted cleanly on console turret [0.01, 0.49, -0.09] below infotainment screen */}
+        <group position={[0.01, 0.49, -0.09]}>
           {/* Brushed Chrome H-Gate Trim Bezel Plate */}
           <mesh position={[0, 0.006, 0]} material={materials.chrome}>
             <boxGeometry args={[0.135, 0.012, 0.145]} />
           </mesh>
           {/* Pleated Rubber Gear Shift Boot */}
-          <mesh position={[0, 0.042, 0]} material={materials.darkRubber}>
-            <cylinderGeometry args={[0.028, 0.06, 0.075, 12]} />
+          <mesh position={[0, 0.038, 0]} material={materials.darkRubber}>
+            <cylinderGeometry args={[0.026, 0.056, 0.068, 12]} />
           </mesh>
-          <mesh position={[0, 0.068, 0]} material={materials.seatBolster}>
-            <torusGeometry args={[0.036, 0.01, 8, 16]} />
+          <mesh position={[0, 0.06, 0]} material={materials.seatBolster}>
+            <torusGeometry args={[0.034, 0.009, 8, 16]} />
           </mesh>
           <group ref={gearLeverRef}>
-            {/* Tall Heavy-Duty Chrome Truck Gear Shaft */}
-            <mesh position={[0, 0.132, 0]} material={materials.chrome} castShadow>
-              <cylinderGeometry args={[0.01, 0.012, 0.245, 12]} />
+            {/* Heavy-Duty Chrome Truck Gear Shaft */}
+            <mesh position={[0, 0.105, 0]} material={materials.chrome} castShadow>
+              <cylinderGeometry args={[0.0095, 0.0115, 0.185, 12]} />
             </mesh>
             {/* Ergonomic Leather-Wrapped Off-Road Shift Knob + Orange H-Pattern Cap */}
-            <mesh position={[0, 0.265, 0]} material={materials.steeringLeather} castShadow>
-              <sphereGeometry args={[0.032, 16, 14]} />
+            <mesh position={[0, 0.205, 0]} material={materials.steeringLeather} castShadow>
+              <sphereGeometry args={[0.03, 16, 14]} />
             </mesh>
-            <mesh position={[0, 0.292, 0]} material={materials.orangeAccent}>
-              <cylinderGeometry args={[0.018, 0.02, 0.009, 14]} />
+            <mesh position={[0, 0.23, 0]} material={materials.orangeAccent}>
+              <cylinderGeometry args={[0.017, 0.019, 0.008, 14]} />
             </mesh>
           </group>
         </group>

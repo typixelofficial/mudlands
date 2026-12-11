@@ -46,6 +46,14 @@ class SoundEngine {
   private muted = false;
   private paused = false;
   private volume = 0.65;
+  private soundProfile:
+    | 'diesel_4x4'
+    | 'petrol_vintage'
+    | 'rally_turbo'
+    | 'thumper_moto'
+    | 'dirt_2t'
+    | 'heavy_diesel'
+    | 'tractor_diesel' = 'diesel_4x4';
 
   private createNoiseBuffer(ctx: AudioContext): AudioBuffer {
     const length = ctx.sampleRate * 2;
@@ -256,6 +264,30 @@ class SoundEngine {
     this.initialized = true;
   }
 
+  setVehicleSoundProfile(
+    profile:
+      | 'diesel_4x4'
+      | 'petrol_vintage'
+      | 'rally_turbo'
+      | 'thumper_moto'
+      | 'dirt_2t'
+      | 'heavy_diesel'
+      | 'tractor_diesel'
+  ): void {
+    this.soundProfile = profile;
+    if (!this.initialized || !this.oscPrimary || !this.oscSub) return;
+    if (profile === 'rally_turbo' || profile === 'dirt_2t') {
+      this.oscPrimary.type = 'sawtooth';
+      this.oscSub.type = 'square';
+    } else if (profile === 'thumper_moto' || profile === 'tractor_diesel') {
+      this.oscPrimary.type = 'triangle';
+      this.oscSub.type = 'sawtooth';
+    } else {
+      this.oscPrimary.type = 'sawtooth';
+      this.oscSub.type = 'triangle';
+    }
+  }
+
   setMuteAndVolume(muted: boolean, volume: number): void {
     this.muted = muted;
     this.volume = volume;
@@ -349,14 +381,69 @@ class SoundEngine {
     const cabinDamp = inCockpit ? 0.68 + winOpen * 0.28 : 1.0;
 
     const engineOn = params.engineActive !== false && params.rpm > 120;
-    const rpmNorm = Math.max(0, Math.min(1, (params.rpm - 750) / (params.maxRpm - 750)));
-    const fundamental = 36 + rpmNorm * 112;
+    const rpmNorm = Math.max(0, Math.min(1, (params.rpm - 750) / Math.max(1200, params.maxRpm - 750)));
+
+    // Per-vehicle acoustic pitch & timbre shaping
+    let baseHz = 36;
+    let spanHz = 112;
+    let subRatio = 0.5;
+    let filterBase = 175;
+    let filterSpan = 640;
+
+    switch (this.soundProfile) {
+      case 'heavy_diesel':
+        baseHz = 26;
+        spanHz = 74;
+        subRatio = 0.5;
+        filterBase = 135;
+        filterSpan = 420;
+        break;
+      case 'tractor_diesel':
+        baseHz = 23;
+        spanHz = 58;
+        subRatio = 0.5;
+        filterBase = 125;
+        filterSpan = 360;
+        break;
+      case 'petrol_vintage':
+        baseHz = 44;
+        spanHz = 138;
+        subRatio = 0.5;
+        filterBase = 230;
+        filterSpan = 760;
+        break;
+      case 'rally_turbo':
+        baseHz = 52;
+        spanHz = 195;
+        subRatio = 0.5;
+        filterBase = 280;
+        filterSpan = 1150;
+        break;
+      case 'thumper_moto':
+        baseHz = 32;
+        spanHz = 135;
+        subRatio = 0.5;
+        filterBase = 210;
+        filterSpan = 690;
+        break;
+      case 'dirt_2t':
+        baseHz = 68;
+        spanHz = 250;
+        subRatio = 0.5;
+        filterBase = 360;
+        filterSpan = 1380;
+        break;
+      default:
+        break;
+    }
+
+    const fundamental = baseHz + rpmNorm * spanHz;
 
     this.oscPrimary?.frequency.setTargetAtTime(fundamental, now, 0.04);
-    this.oscSub?.frequency.setTargetAtTime(fundamental * 0.5, now, 0.04);
-    // Slightly warmer muffled diesel filter inside enclosed cabin; opens up crisply when windows roll down
+    this.oscSub?.frequency.setTargetAtTime(fundamental * subRatio, now, 0.04);
     this.engineFilter?.frequency.setTargetAtTime(
-      (175 + rpmNorm * 640 + params.throttle * 260) * (inCockpit ? 0.74 + winOpen * 0.24 : 1.0),
+      (filterBase + rpmNorm * filterSpan + params.throttle * 260) *
+        (inCockpit ? 0.74 + winOpen * 0.24 : 1.0),
       now,
       0.05
     );
@@ -552,6 +639,95 @@ class SoundEngine {
       osc.start(t);
       osc.stop(t + 0.26);
     });
+  }
+
+  /** Crisp subtle AAA UI hover tick */
+  playUiHover(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(640, now);
+    osc.frequency.exponentialRampToValueAtTime(760, now + 0.025);
+    gain.gain.setValueAtTime(0.024, now);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.032);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.036);
+  }
+
+  /** Tactile metallic mechanical UI click */
+  playUiClick(): void {
+    this.unlock();
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(480, now);
+    osc.frequency.exponentialRampToValueAtTime(190, now + 0.045);
+    gain.gain.setValueAtTime(0.065, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.052);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.056);
+  }
+
+  /** Heavy industrial roll-up garage shutter door opening rumble */
+  playGarageDoorOpen(): void {
+    this.unlock();
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(68, now);
+    osc.frequency.linearRampToValueAtTime(92, now + 0.72);
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(160, now);
+    filter.Q.value = 2.4;
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.09, now + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.78);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.82);
+  }
+
+  /** Starter motor crank + brief engine bark on vehicle start */
+  playEngineStart(): void {
+    this.unlock();
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    const base =
+      this.soundProfile === 'heavy_diesel' || this.soundProfile === 'tractor_diesel'
+        ? 42
+        : this.soundProfile === 'dirt_2t' || this.soundProfile === 'rally_turbo'
+          ? 84
+          : 58;
+    osc.frequency.setValueAtTime(base * 0.7, now);
+    osc.frequency.linearRampToValueAtTime(base * 1.9, now + 0.28);
+    osc.frequency.exponentialRampToValueAtTime(base, now + 0.62);
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(520, now);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.11, now + 0.09);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.66);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.7);
   }
 
   dispose(): void {
