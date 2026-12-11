@@ -1731,7 +1731,11 @@ async function startServer() {
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/api/') || req.path.startsWith('/ws/')) {
+        res.status(404).json({ error: 'Endpoint not found.' });
+        return;
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

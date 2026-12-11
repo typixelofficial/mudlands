@@ -33,20 +33,29 @@ import { soundEngine } from './audio/soundEngine';
 import { cabinMusicPlayer } from './audio/musicPlayer';
 import { companionControllerClient } from './network/companionControllerClient';
 
+const VALID_ROUTES = new Set([
+  '/play',
+  '/menu',
+  '/garage',
+  '/controller',
+  '/website',
+  '/privacy',
+  '/terms',
+  '/admin',
+]);
+
+function normalizeRoutePath(rawPath: string): string {
+  const trimmed = (rawPath || '/').replace(/\/+$/, '') || '/';
+  return VALID_ROUTES.has(trimmed) ? trimmed : '/';
+}
+
 function resolveInitialRoute(): string {
   if (typeof window === 'undefined') return '/';
-  const p = window.location.pathname || '/';
-  if (
-    p === '/play' ||
-    p === '/menu' ||
-    p === '/garage' ||
-    p === '/controller' ||
-    p === '/website' ||
-    p === '/privacy' ||
-    p === '/terms' ||
-    p === '/admin'
-  ) {
-    return p;
+  const fromPath = normalizeRoutePath(window.location.pathname || '/');
+  if (fromPath !== '/') return fromPath;
+  const hash = window.location.hash || '';
+  if (hash.startsWith('#/')) {
+    return normalizeRoutePath(hash.slice(1).split('?')[0]);
   }
   return '/';
 }
@@ -483,19 +492,13 @@ export default function App() {
   const [launchIntent, setLaunchIntent] = useState<PlayLaunchIntent | null>(null);
 
   const navigate = useCallback((nextPath: string) => {
-    const normalized =
-      nextPath === '/play' ||
-      nextPath === '/menu' ||
-      nextPath === '/garage' ||
-      nextPath === '/controller' ||
-      nextPath === '/website' ||
-      nextPath === '/privacy' ||
-      nextPath === '/terms' ||
-      nextPath === '/admin'
-        ? nextPath
-        : '/';
-    if (typeof window !== 'undefined' && window.location.pathname !== normalized) {
-      window.history.pushState({}, '', normalized);
+    const normalized = normalizeRoutePath(nextPath);
+    if (typeof window !== 'undefined' && normalizeRoutePath(window.location.pathname) !== normalized) {
+      try {
+        window.history.pushState({}, '', normalized);
+      } catch {
+        // Ignore history restrictions in sandboxed embeds
+      }
     }
     setRoute(normalized);
   }, []);
@@ -513,11 +516,15 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const onPopState = () => {
+    const onRouteChange = () => {
       setRoute(resolveInitialRoute());
     };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
+    window.addEventListener('popstate', onRouteChange);
+    window.addEventListener('hashchange', onRouteChange);
+    return () => {
+      window.removeEventListener('popstate', onRouteChange);
+      window.removeEventListener('hashchange', onRouteChange);
+    };
   }, []);
 
   if (route === '/controller') {
