@@ -347,7 +347,7 @@ export function GameGarageScreen({
     activeTab === 'map' || activeTab === 'online' || activeTab === 'career' || activeTab === 'settings';
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#090b0f] text-zinc-100 select-none">
+    <div className="relative w-full h-full overflow-hidden bg-[#07090d] text-zinc-100 select-none">
       {/* FULL-SCREEN 3D INTERACTIVE SHOWROOM CANVAS */}
       <GarageShowroom3D
         vehicleCfg={selectedVehicle}
@@ -366,12 +366,12 @@ export function GameGarageScreen({
         className="pointer-events-none fixed inset-0 z-10"
         style={{
           background:
-            'linear-gradient(180deg, rgba(9,11,15,0.78) 0%, rgba(9,11,15,0.0) 18%, rgba(9,11,15,0.0) 68%, rgba(9,11,15,0.92) 100%)',
+            'linear-gradient(180deg, rgba(7,9,13,0.78) 0%, rgba(7,9,13,0.0) 18%, rgba(7,9,13,0.0) 68%, rgba(7,9,13,0.92) 100%)',
         }}
       />
 
-      {/* TOP MINIMAL NAVIGATION BAR */}
-      <header className="fixed top-0 inset-x-0 z-30 flex items-center justify-between px-5 sm:px-8 h-16">
+      {/* TOP GTA ONLINE PAUSE-STYLE NAVIGATION BAR */}
+      <header className="fixed top-0 inset-x-0 z-30 flex items-center justify-between px-5 sm:px-8 h-14 bg-black/72 backdrop-blur-md border-b border-white/10">
         <div className="flex items-center gap-6 sm:gap-9">
           <button
             type="button"
@@ -379,16 +379,16 @@ export function GameGarageScreen({
               soundEngine.playUiClick();
               onBackToTitle();
             }}
-            className="font-display text-xl sm:text-2xl font-black tracking-[0.08em] uppercase text-white cursor-pointer"
+            className="font-display text-2xl font-medium tracking-[0.12em] uppercase text-white cursor-pointer"
           >
-            MUD<span className="text-[#f97316]">LANDS</span>
+            MUD<span className="text-[#38bdf8]">LANDS</span>
           </button>
 
-          <nav className="flex items-center gap-4 sm:gap-7" aria-label="Garage navigation">
+          <nav className="flex items-center gap-1 sm:gap-2" aria-label="Garage navigation">
             {(
               [
                 ['garage', 'Garage'],
-                ['customize', 'Customize'],
+                ['customize', 'LS Customs'],
                 ['map', 'Map'],
                 ['online', 'Online'],
                 ['career', 'Career'],
@@ -405,44 +405,50 @@ export function GameGarageScreen({
                     setActiveTab(tabId);
                   }}
                   onMouseEnter={() => soundEngine.playUiHover()}
-                  className={`relative py-2 font-display text-xs sm:text-[13px] font-bold tracking-[0.14em] uppercase transition-colors cursor-pointer ${
-                    active ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
+                  className={`relative px-3.5 h-14 font-display text-sm font-medium tracking-[0.14em] uppercase transition-colors whitespace-nowrap cursor-pointer ${
+                    active
+                      ? 'bg-white text-zinc-950'
+                      : 'text-zinc-300 hover:text-white hover:bg-white/6'
                   }`}
                 >
-                  {label}
                   {active && (
-                    <span className="absolute left-0 right-0 bottom-0 h-[2px] bg-[#f97316]" />
+                    <span className="absolute left-0 right-0 top-0 h-[3px] bg-[#38bdf8]" />
                   )}
+                  {label}
                 </button>
               );
             })}
           </nav>
         </div>
 
-        {/* Clean Unboxed Driver Status (Level · Wallet) */}
-        <div className="hidden md:flex items-center gap-3 font-mono text-xs tracking-wider text-zinc-300 tabular-nums">
-          <span className="text-zinc-500 uppercase">LVL {career.level}</span>
-          <span className="text-zinc-700">·</span>
-          <span className="text-white font-semibold">₹{moneyInr.toLocaleString('en-IN')}</span>
+        {/* Classic GTA Rank & Cash Green Readout */}
+        <div className="hidden md:flex items-center gap-3.5 tabular-nums">
+          <span className="font-mono text-[11px] tracking-[0.16em] text-zinc-400 uppercase">
+            RP {career.level}
+          </span>
+          <span className="text-white/20">|</span>
+          <span className="font-display text-xl font-medium tracking-wider text-emerald-400">
+            ₹{moneyInr.toLocaleString('en-IN')}
+          </span>
         </div>
       </header>
 
-      {/* CLEAN TOP-LEFT VEHICLE IDENTITY & EXPANDABLE SPECS (Garage & Customize modes) */}
+      {/* CLEAN TOP-LEFT VEHICLE IDENTITY & EXPANDABLE LS CUSTOMS SPECS */}
       {!showOverlayModal && (
         <aside className="fixed top-20 left-5 sm:left-8 z-20 max-w-xs pointer-events-auto">
-          <div className="font-mono text-[10px] tracking-[0.26em] uppercase text-[#f97316]">
+          <div className="font-mono text-[10px] tracking-[0.24em] uppercase text-[#38bdf8]">
             {getVehicleCategoryLabel(selectedVehicle.category)}
           </div>
-          <h2 className="mt-1 font-display text-2xl sm:text-3xl font-extrabold tracking-wide uppercase text-white leading-tight">
+          <h2 className="mt-0.5 font-display text-3xl sm:text-4xl font-medium tracking-[0.06em] uppercase text-white leading-none gta-hud-shadow">
             {selectedVehicle.name}
           </h2>
 
-          {/* Minimal 3-Figure Key Readout (Zero Boxed Clutter) */}
-          <div className="mt-2 flex items-center gap-2.5 font-mono text-xs text-zinc-300 tabular-nums">
+          {/* Minimal 3-Figure Key Readout */}
+          <div className="mt-2 flex items-center gap-2.5 font-mono text-[11px] text-zinc-300 tabular-nums gta-hud-shadow">
             <span>{specs.enginePowerHp} HP</span>
-            <span className="text-zinc-600">·</span>
+            <span className="text-white/30">/</span>
             <span>{specs.peakTorqueNm} Nm</span>
-            <span className="text-zinc-600">·</span>
+            <span className="text-white/30">/</span>
             <span>{specs.maxSpeedKmh} km/h</span>
           </div>
 
@@ -452,16 +458,16 @@ export function GameGarageScreen({
               soundEngine.playUiClick();
               setShowFullSpecs((prev) => !prev);
             }}
-            className="mt-2.5 inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.16em] text-zinc-400 hover:text-white transition-colors cursor-pointer"
+            className="mt-2.5 inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.16em] text-zinc-300 hover:text-white transition-colors cursor-pointer"
           >
-            <Info className="w-3.5 h-3.5 text-[#f97316]" />
-            {showFullSpecs ? 'Hide Specifications' : 'Vehicle Specs'}
+            <Info className="w-3.5 h-3.5 text-[#38bdf8]" />
+            {showFullSpecs ? 'Hide Stats' : 'Vehicle Stats'}
           </button>
 
-          {/* Expandable Detailed Physics Specs — Hidden by default so showroom stays uncluttered */}
+          {/* Expandable GTA-Style Segmented Stat Bars */}
           {showFullSpecs && (
-            <div className="mt-3 p-4 bg-[#0d1016]/95 border border-zinc-800 space-y-2.5">
-              <p className="text-[11px] text-zinc-400 leading-relaxed">
+            <div className="mt-3 p-4 bg-black/82 backdrop-blur-md border border-white/12 border-t-2 border-t-[#38bdf8] space-y-2.5">
+              <p className="text-[11px] text-zinc-300 leading-relaxed">
                 {selectedVehicle.description}
               </p>
               <div className="space-y-1.5 pt-1">
@@ -469,45 +475,41 @@ export function GameGarageScreen({
                   [
                     ['Power', specs.bars.enginePower, `${specs.enginePowerHp} HP`],
                     ['Top Speed', specs.bars.maxSpeed, `${specs.maxSpeedKmh} km/h`],
-                    ['Accel', specs.bars.acceleration, `${specs.accelerationMetric} m/s²`],
+                    ['Acceleration', specs.bars.acceleration, `${specs.accelerationMetric} m/s²`],
                     ['Handling', specs.bars.handling, `${specs.handlingDeg}°`],
                     ['Suspension', specs.bars.suspension, `${specs.suspensionTravelCm} cm`],
                     ['Durability', specs.bars.durability, `${specs.massKg} kg`],
                   ] as Array<[string, number, string]>
                 ).map(([label, pct, val]) => (
-                  <div key={label} className="space-y-0.5">
+                  <div key={label} className="space-y-1">
                     <div className="flex justify-between font-mono text-[10px] text-zinc-400 tabular-nums">
                       <span className="uppercase">{label}</span>
-                      <span className="text-zinc-200">{val}</span>
+                      <span className="text-zinc-100">{val}</span>
                     </div>
-                    <div className="h-[3px] w-full bg-zinc-800">
+                    <div className="h-[3px] w-full bg-white/15">
                       <div
-                        className="h-full bg-[#f97316] transition-all duration-300"
+                        className="h-full bg-[#38bdf8] transition-all duration-300"
                         style={{ width: `${pct}%` }}
                       />
                     </div>
                   </div>
                 ))}
               </div>
-              <div className="pt-2 border-t border-zinc-800 flex justify-between font-mono text-[10px] text-zinc-400 tabular-nums">
+              <div className="pt-2 border-t border-white/10 flex justify-between font-mono text-[10px] text-zinc-400 tabular-nums">
                 <span>Payload {specs.cargoCapacityKg} kg</span>
                 <span>Fuel {specs.fuelCapacityLiters} L</span>
               </div>
-              <div className="pt-2 border-t border-zinc-800/80 space-y-1 font-mono text-[9.5px] text-zinc-500">
+              <div className="pt-2 border-t border-white/10 space-y-1 font-mono text-[9.5px] text-zinc-500">
                 <div className="flex justify-between">
-                  <span>3D MODEL</span>
+                  <span>MODEL</span>
                   <span className="text-zinc-300">{assetManifestEntry.glbUrl.split('/').pop()}</span>
                 </div>
                 <div className="flex justify-between tabular-nums">
-                  <span>GEOMETRY</span>
+                  <span>MESH</span>
                   <span className="text-zinc-300">
                     {(assetDiag.triangleCount || assetManifestEntry.targetTriangles).toLocaleString()} tris ·{' '}
                     {assetDiag.meshCount || '—'} draws
                   </span>
-                </div>
-                <div className="flex justify-between">
-                  <span>PBR MAPS</span>
-                  <span className="text-zinc-300">1024px Normal / Rough / Clearcoat</span>
                 </div>
               </div>
             </div>
@@ -524,7 +526,7 @@ export function GameGarageScreen({
       {/* TOP-RIGHT COMPACT CAMERA PRESET BAR */}
       {!showOverlayModal && (
         <div
-          className={`fixed top-20 z-20 flex items-center gap-1 bg-[#0d1016]/92 border border-zinc-800/90 p-1 transition-all ${
+          className={`fixed top-20 z-20 flex items-center gap-0.5 bg-black/72 backdrop-blur-md border border-white/12 p-1 transition-all ${
             isWorkshopOpen ? 'right-[372px] hidden lg:flex' : 'right-5 sm:right-8'
           }`}
         >
@@ -543,8 +545,8 @@ export function GameGarageScreen({
               onClick={() => switchCameraPreset(preset)}
               className={`px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-wider transition-colors cursor-pointer ${
                 cameraPreset === preset
-                  ? 'bg-[#f97316] text-zinc-950 font-bold'
-                  : 'text-zinc-400 hover:text-white'
+                  ? 'bg-white text-zinc-950 font-medium'
+                  : 'text-zinc-300 hover:text-white hover:bg-white/8'
               }`}
             >
               {label}
@@ -558,7 +560,7 @@ export function GameGarageScreen({
             }}
             title="Toggle turntable rotation"
             className={`p-1.5 transition-colors cursor-pointer ${
-              autoSpin ? 'text-[#f97316]' : 'text-zinc-500 hover:text-zinc-300'
+              autoSpin ? 'text-[#38bdf8]' : 'text-zinc-500 hover:text-zinc-300'
             }`}
           >
             <RotateCw className="w-3.5 h-3.5" />
@@ -566,14 +568,14 @@ export function GameGarageScreen({
         </div>
       )}
 
-      {/* RIGHT SLIDE-OVER VEHICLE CUSTOMIZATION WORKSHOP */}
+      {/* RIGHT SLIDE-OVER LS CUSTOMS WORKSHOP */}
       {isWorkshopOpen && (
-        <aside className="fixed top-16 bottom-0 right-0 z-30 w-full sm:w-[356px] bg-[#0c0f15]/96 border-l border-zinc-800 flex flex-col">
-          <div className="flex items-center justify-between px-5 py-3.5 border-b border-zinc-800">
+        <aside className="fixed top-14 bottom-0 right-0 z-30 w-full sm:w-[356px] bg-black/84 backdrop-blur-md border-l border-white/12 flex flex-col">
+          <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10 bg-[#0b1220]/70">
             <div className="flex items-center gap-2">
-              <Wrench className="w-4 h-4 text-[#f97316]" />
-              <span className="font-display text-sm font-bold tracking-[0.14em] uppercase text-white">
-                Customization Workshop
+              <Wrench className="w-4 h-4 text-[#38bdf8]" />
+              <span className="font-display text-base font-medium tracking-[0.14em] uppercase text-white">
+                LS Customs Workshop
               </span>
             </div>
             <button
@@ -590,7 +592,7 @@ export function GameGarageScreen({
           </div>
 
           {/* Workshop Section Tabs */}
-          <div className="flex overflow-x-auto border-b border-zinc-800 px-3 gap-1 shrink-0">
+          <div className="flex overflow-x-auto border-b border-white/10 px-3 gap-1 shrink-0">
             {WORKSHOP_TABS.map((t) => (
               <button
                 key={t.id}
@@ -606,7 +608,7 @@ export function GameGarageScreen({
                 }}
                 className={`px-2.5 py-2.5 font-mono text-[10px] uppercase tracking-wider whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
                   workshopSection === t.id
-                    ? 'border-[#f97316] text-white font-semibold'
+                    ? 'border-[#38bdf8] text-white font-medium'
                     : 'border-transparent text-zinc-400 hover:text-zinc-200'
                 }`}
               >
@@ -620,9 +622,9 @@ export function GameGarageScreen({
             {workshopSection === 'paint' && (
               <div>
                 <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-400 mb-3">
-                  Body Paint Finish
+                  Respray Finish
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-1.5">
                   {PAINT_OPTIONS.map((p) => {
                     const selected = effectiveBuild.paintId === p.id;
                     return (
@@ -632,16 +634,16 @@ export function GameGarageScreen({
                         onClick={() => applyBuildPatch({ paintId: p.id }, p.name)}
                         className={`flex items-center gap-2.5 p-2.5 text-left border transition-colors cursor-pointer ${
                           selected
-                            ? 'border-[#f97316] bg-[#161b24]'
-                            : 'border-zinc-800 bg-[#11151c] hover:border-zinc-600'
+                            ? 'border-[#38bdf8] bg-white/12'
+                            : 'border-white/10 bg-white/[0.03] hover:border-white/25'
                         }`}
                       >
                         <span
-                          className="w-6 h-6 shrink-0 border border-white/20"
+                          className="w-5 h-5 shrink-0 border border-white/25"
                           style={{ backgroundColor: p.hex }}
                         />
                         <div className="min-w-0">
-                          <div className="text-xs font-medium text-zinc-100 truncate">{p.name}</div>
+                          <div className="text-xs text-zinc-100 truncate">{p.name}</div>
                           <div className="font-mono text-[9px] uppercase text-zinc-500">
                             {p.roughness > 0.5 ? 'Matte' : p.metalness > 0.5 ? 'Metallic' : 'Gloss'}
                           </div>
@@ -659,7 +661,7 @@ export function GameGarageScreen({
                   <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-400 mb-3">
                     Wheels & Rims
                   </div>
-                  <div className="space-y-2">
+                  <div className="space-y-1.5">
                     {RIM_OPTIONS.map((r) => {
                       const selected = effectiveBuild.rimId === r.id;
                       return (
@@ -669,8 +671,8 @@ export function GameGarageScreen({
                           onClick={() => applyBuildPatch({ rimId: r.id }, r.name)}
                           className={`w-full flex items-center justify-between px-3 py-2.5 border transition-colors cursor-pointer ${
                             selected
-                              ? 'border-[#f97316] bg-[#161b24]'
-                              : 'border-zinc-800 bg-[#11151c] hover:border-zinc-600'
+                              ? 'border-[#38bdf8] bg-white/12'
+                              : 'border-white/10 bg-white/[0.03] hover:border-white/25'
                           }`}
                         >
                           <div className="flex items-center gap-2.5">
@@ -683,7 +685,7 @@ export function GameGarageScreen({
                             />
                             <span className="text-xs text-zinc-100">{r.name}</span>
                           </div>
-                          {selected && <Check className="w-3.5 h-3.5 text-[#f97316]" />}
+                          {selected && <Check className="w-3.5 h-3.5 text-[#38bdf8]" />}
                         </button>
                       );
                     })}
@@ -694,7 +696,7 @@ export function GameGarageScreen({
                   <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-400 mb-3">
                     Tyre Tread & Profile
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-2 gap-1.5">
                     {TYRE_OPTIONS.map((t) => {
                       const selected = effectiveBuild.tyreId === t.id;
                       return (
@@ -704,11 +706,11 @@ export function GameGarageScreen({
                           onClick={() => applyBuildPatch({ tyreId: t.id }, t.name)}
                           className={`p-2.5 text-left border transition-colors cursor-pointer ${
                             selected
-                              ? 'border-[#f97316] bg-[#161b24]'
-                              : 'border-zinc-800 bg-[#11151c] hover:border-zinc-600'
+                              ? 'border-[#38bdf8] bg-white/12'
+                              : 'border-white/10 bg-white/[0.03] hover:border-white/25'
                           }`}
                         >
-                          <div className="text-xs font-medium text-zinc-100">{t.name}</div>
+                          <div className="text-xs text-zinc-100">{t.name}</div>
                           <div className="font-mono text-[10px] text-zinc-500 mt-0.5">
                             {Math.round(t.radiusScale * 100)}% OD
                           </div>
@@ -725,7 +727,7 @@ export function GameGarageScreen({
                 <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-400 mb-3">
                   Suspension Lift Height
                 </div>
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   {SUSPENSION_LIFT_OPTIONS.map((l) => {
                     const selected = effectiveBuild.suspensionLiftIn === l.inches;
                     return (
@@ -735,17 +737,17 @@ export function GameGarageScreen({
                         onClick={() => applyBuildPatch({ suspensionLiftIn: l.inches }, l.name)}
                         className={`w-full flex items-center justify-between px-3.5 py-3 border transition-colors cursor-pointer ${
                           selected
-                            ? 'border-[#f97316] bg-[#161b24]'
-                            : 'border-zinc-800 bg-[#11151c] hover:border-zinc-600'
+                            ? 'border-[#38bdf8] bg-white/12'
+                            : 'border-white/10 bg-white/[0.03] hover:border-white/25'
                         }`}
                       >
                         <div>
-                          <div className="text-xs font-semibold text-zinc-100">{l.name}</div>
+                          <div className="text-xs text-zinc-100">{l.name}</div>
                           <div className="font-mono text-[10px] text-zinc-500">
                             +{Math.round(l.liftMeters * 100)} cm ground clearance
                           </div>
                         </div>
-                        {selected && <Check className="w-4 h-4 text-[#f97316]" />}
+                        {selected && <Check className="w-4 h-4 text-[#38bdf8]" />}
                       </button>
                     );
                   })}
@@ -759,7 +761,7 @@ export function GameGarageScreen({
                   <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-400 mb-2.5">
                     Front Bumper & Guards
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-2 gap-1.5">
                     {BUMPER_OPTIONS.map((b) => {
                       const selected = effectiveBuild.bumperId === b.id;
                       return (
@@ -769,8 +771,8 @@ export function GameGarageScreen({
                           onClick={() => applyBuildPatch({ bumperId: b.id }, b.name)}
                           className={`p-2.5 text-left border transition-colors cursor-pointer ${
                             selected
-                              ? 'border-[#f97316] bg-[#161b24]'
-                              : 'border-zinc-800 bg-[#11151c] hover:border-zinc-600'
+                              ? 'border-[#38bdf8] bg-white/12'
+                              : 'border-white/10 bg-white/[0.03] hover:border-white/25'
                           }`}
                         >
                           <div className="text-xs text-zinc-100">{b.name}</div>
@@ -784,7 +786,7 @@ export function GameGarageScreen({
                   <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-400 mb-2.5">
                     Wing Mirrors
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-2 gap-1.5">
                     {MIRROR_OPTIONS.map((m) => {
                       const selected = effectiveBuild.mirrorStyleId === m.id;
                       return (
@@ -794,8 +796,8 @@ export function GameGarageScreen({
                           onClick={() => applyBuildPatch({ mirrorStyleId: m.id }, m.name)}
                           className={`p-2.5 text-left border transition-colors cursor-pointer ${
                             selected
-                              ? 'border-[#f97316] bg-[#161b24]'
-                              : 'border-zinc-800 bg-[#11151c] hover:border-zinc-600'
+                              ? 'border-[#38bdf8] bg-white/12'
+                              : 'border-white/10 bg-white/[0.03] hover:border-white/25'
                           }`}
                         >
                           <div className="text-xs text-zinc-100">{m.name}</div>
@@ -809,7 +811,7 @@ export function GameGarageScreen({
                   <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-400 mb-2.5">
                     Off-Road Hardware & Accessories
                   </div>
-                  <div className="space-y-2">
+                  <div className="space-y-1.5">
                     {ACCESSORY_OPTIONS.map((acc) => {
                       const active = Boolean(effectiveBuild[acc.key]);
                       return (
@@ -824,17 +826,17 @@ export function GameGarageScreen({
                           }
                           className={`w-full flex items-center justify-between px-3.5 py-2.5 border transition-colors cursor-pointer ${
                             active
-                              ? 'border-[#f97316] bg-[#161b24]'
-                              : 'border-zinc-800 bg-[#11151c] hover:border-zinc-600'
+                              ? 'border-[#38bdf8] bg-white/12'
+                              : 'border-white/10 bg-white/[0.03] hover:border-white/25'
                           }`}
                         >
                           <div className="text-left">
-                            <div className="text-xs font-medium text-zinc-100">{acc.name}</div>
+                            <div className="text-xs text-zinc-100">{acc.name}</div>
                             <div className="text-[10px] text-zinc-500">{acc.description}</div>
                           </div>
                           <span
                             className={`font-mono text-[10px] uppercase ${
-                              active ? 'text-[#f97316]' : 'text-zinc-500'
+                              active ? 'text-[#38bdf8]' : 'text-zinc-500'
                             }`}
                           >
                             {active ? 'ON' : 'OFF'}
@@ -853,7 +855,7 @@ export function GameGarageScreen({
                   <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-400 mb-2.5">
                     Headlights & Auxiliary Bars
                   </div>
-                  <div className="space-y-2">
+                  <div className="space-y-1.5">
                     {HEADLIGHT_OPTIONS.map((h) => {
                       const selected = effectiveBuild.headlightStyleId === h.id;
                       return (
@@ -863,12 +865,12 @@ export function GameGarageScreen({
                           onClick={() => applyBuildPatch({ headlightStyleId: h.id }, h.name)}
                           className={`w-full flex items-center justify-between px-3.5 py-2.5 border transition-colors cursor-pointer ${
                             selected
-                              ? 'border-[#f97316] bg-[#161b24]'
-                              : 'border-zinc-800 bg-[#11151c] hover:border-zinc-600'
+                              ? 'border-[#38bdf8] bg-white/12'
+                              : 'border-white/10 bg-white/[0.03] hover:border-white/25'
                           }`}
                         >
                           <span className="text-xs text-zinc-100">{h.name}</span>
-                          {selected && <Check className="w-3.5 h-3.5 text-[#f97316]" />}
+                          {selected && <Check className="w-3.5 h-3.5 text-[#38bdf8]" />}
                         </button>
                       );
                     })}
@@ -879,7 +881,7 @@ export function GameGarageScreen({
                   <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-400 mb-2.5">
                     Exhaust & Snorkel Systems
                   </div>
-                  <div className="space-y-2">
+                  <div className="space-y-1.5">
                     {EXHAUST_OPTIONS.map((ex) => {
                       const selected = effectiveBuild.exhaustId === ex.id;
                       return (
@@ -889,12 +891,12 @@ export function GameGarageScreen({
                           onClick={() => applyBuildPatch({ exhaustId: ex.id }, ex.name)}
                           className={`w-full flex items-center justify-between px-3.5 py-2.5 border transition-colors cursor-pointer ${
                             selected
-                              ? 'border-[#f97316] bg-[#161b24]'
-                              : 'border-zinc-800 bg-[#11151c] hover:border-zinc-600'
+                              ? 'border-[#38bdf8] bg-white/12'
+                              : 'border-white/10 bg-white/[0.03] hover:border-white/25'
                           }`}
                         >
                           <span className="text-xs text-zinc-100">{ex.name}</span>
-                          {selected && <Check className="w-3.5 h-3.5 text-[#f97316]" />}
+                          {selected && <Check className="w-3.5 h-3.5 text-[#38bdf8]" />}
                         </button>
                       );
                     })}
@@ -905,7 +907,7 @@ export function GameGarageScreen({
                   <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-400 mb-2.5">
                     Horn Tone
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-2 gap-1.5">
                     {HORN_OPTIONS.map((h) => {
                       const selected = effectiveBuild.hornId === h.hornStyle;
                       return (
@@ -915,8 +917,8 @@ export function GameGarageScreen({
                           onClick={() => applyBuildPatch({ hornId: h.hornStyle }, h.name)}
                           className={`p-2.5 text-left border transition-colors cursor-pointer ${
                             selected
-                              ? 'border-[#f97316] bg-[#161b24]'
-                              : 'border-zinc-800 bg-[#11151c] hover:border-zinc-600'
+                              ? 'border-[#38bdf8] bg-white/12'
+                              : 'border-white/10 bg-white/[0.03] hover:border-white/25'
                           }`}
                         >
                           <div className="text-xs text-zinc-100">{h.name}</div>
@@ -937,13 +939,13 @@ export function GameGarageScreen({
                   <button
                     type="button"
                     onClick={() => switchCameraPreset('interior')}
-                    className="inline-flex items-center gap-1 font-mono text-[10px] uppercase text-[#f97316] hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1 font-mono text-[10px] uppercase text-[#38bdf8] hover:underline cursor-pointer"
                   >
                     <Camera className="w-3 h-3" />
                     Cabin View
                   </button>
                 </div>
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   {INTERIOR_THEME_OPTIONS.map((it) => {
                     const selected = effectiveBuild.interiorThemeId === it.id;
                     return (
@@ -953,8 +955,8 @@ export function GameGarageScreen({
                         onClick={() => applyBuildPatch({ interiorThemeId: it.id }, it.name)}
                         className={`w-full flex items-center justify-between px-3.5 py-3 border transition-colors cursor-pointer ${
                           selected
-                            ? 'border-[#f97316] bg-[#161b24]'
-                            : 'border-zinc-800 bg-[#11151c] hover:border-zinc-600'
+                            ? 'border-[#38bdf8] bg-white/12'
+                            : 'border-white/10 bg-white/[0.03] hover:border-white/25'
                         }`}
                       >
                         <div className="flex items-center gap-3">
@@ -966,7 +968,7 @@ export function GameGarageScreen({
                           />
                           <span className="text-xs text-zinc-100">{it.name}</span>
                         </div>
-                        {selected && <Check className="w-3.5 h-3.5 text-[#f97316]" />}
+                        {selected && <Check className="w-3.5 h-3.5 text-[#38bdf8]" />}
                       </button>
                     );
                   })}
@@ -977,9 +979,9 @@ export function GameGarageScreen({
             {workshopSection === 'decals' && (
               <div>
                 <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-400 mb-3">
-                  Racing Stripes & Stickers
+                  Livery & Stripes
                 </div>
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   {DECAL_OPTIONS.map((d) => {
                     const selected = effectiveBuild.decalId === d.id;
                     return (
@@ -989,8 +991,8 @@ export function GameGarageScreen({
                         onClick={() => applyBuildPatch({ decalId: d.id }, d.name)}
                         className={`w-full flex items-center justify-between px-3.5 py-2.5 border transition-colors cursor-pointer ${
                           selected
-                            ? 'border-[#f97316] bg-[#161b24]'
-                            : 'border-zinc-800 bg-[#11151c] hover:border-zinc-600'
+                            ? 'border-[#38bdf8] bg-white/12'
+                            : 'border-white/10 bg-white/[0.03] hover:border-white/25'
                         }`}
                       >
                         <div className="flex items-center gap-2.5">
@@ -1000,7 +1002,7 @@ export function GameGarageScreen({
                           />
                           <span className="text-xs text-zinc-100">{d.name}</span>
                         </div>
-                        {selected && <Check className="w-3.5 h-3.5 text-[#f97316]" />}
+                        {selected && <Check className="w-3.5 h-3.5 text-[#38bdf8]" />}
                       </button>
                     );
                   })}
@@ -1009,11 +1011,11 @@ export function GameGarageScreen({
             )}
           </div>
 
-          <div className="p-4 border-t border-zinc-800 bg-[#090b0f]">
+          <div className="p-4 border-t border-white/10 bg-black/90">
             <button
               type="button"
               onClick={handleBuyOrSelect}
-              className="w-full py-3.5 bg-[#f97316] hover:bg-[#fb923c] text-zinc-950 font-display text-sm font-extrabold tracking-[0.16em] uppercase transition-colors cursor-pointer"
+              className="w-full py-3.5 bg-white hover:bg-[#38bdf8] text-zinc-950 font-display text-base font-medium tracking-[0.16em] uppercase transition-colors cursor-pointer"
             >
               {isOwned
                 ? 'Start Driving'
@@ -1027,7 +1029,7 @@ export function GameGarageScreen({
       {activeTab === 'garage' && (
         <section className="fixed bottom-0 inset-x-0 z-20 px-5 sm:px-8 pb-5 pt-2">
           {/* 6 Category Filter Tabs */}
-          <div className="flex items-center justify-between gap-4 mb-2.5">
+          <div className="flex items-center justify-between gap-4 mb-2">
             <div className="flex items-center gap-1 overflow-x-auto">
               {VEHICLE_COLLECTION_GROUPS.map((grp) => {
                 const active = selectedGroup === grp.id;
@@ -1042,26 +1044,26 @@ export function GameGarageScreen({
                       const first = VEHICLE_CATALOG.find((v) => v.collectionGroup === grp.id);
                       if (first) handleSelectVehicle(first.id);
                     }}
-                    className={`px-3 py-1.5 font-display text-[11px] font-bold tracking-[0.12em] uppercase whitespace-nowrap transition-colors cursor-pointer ${
+                    className={`px-3 py-1.5 font-display text-xs font-medium tracking-[0.14em] uppercase whitespace-nowrap transition-colors cursor-pointer ${
                       active
-                        ? 'bg-zinc-100 text-zinc-950'
-                        : 'bg-[#10131a]/90 text-zinc-400 hover:text-zinc-100 border border-zinc-800/90'
+                        ? 'bg-white text-zinc-950'
+                        : 'bg-black/72 backdrop-blur-md text-zinc-300 hover:text-white border border-white/10'
                     }`}
                   >
-                    {grp.label} <span className="opacity-60 font-mono">{count}</span>
+                    {grp.label} <span className="opacity-60 font-mono text-[10px]">{count}</span>
                   </button>
                 );
               })}
             </div>
 
-            <div className="hidden lg:block font-mono text-[10px] tracking-[0.18em] uppercase text-zinc-500">
+            <div className="hidden lg:block font-mono text-[10px] tracking-[0.18em] uppercase text-zinc-400">
               Drag to Rotate · Scroll to Zoom
             </div>
           </div>
 
           {/* Horizontal Vehicle Strip + Primary CTA */}
-          <div className="flex flex-col md:flex-row items-stretch md:items-end gap-3">
-            <div className="flex-1 flex gap-2 overflow-x-auto pb-0.5">
+          <div className="flex flex-col md:flex-row items-stretch md:items-end gap-2.5">
+            <div className="flex-1 flex gap-1.5 overflow-x-auto pb-0.5">
               {groupVehicles.map((v) => {
                 const isSelected = v.id === selectedVehicle.id;
                 const owned =
@@ -1080,10 +1082,10 @@ export function GameGarageScreen({
                     type="button"
                     onClick={() => handleSelectVehicle(v.id)}
                     onMouseEnter={() => soundEngine.playUiHover()}
-                    className={`group shrink-0 w-[166px] sm:w-[184px] p-2.5 text-left border transition-colors cursor-pointer ${
+                    className={`group shrink-0 w-[166px] sm:w-[184px] p-2.5 text-left border transition-colors cursor-pointer backdrop-blur-md ${
                       isSelected
-                        ? 'bg-[#151a23] border-[#f97316]'
-                        : 'bg-[#0e1117]/95 border-zinc-800/90 hover:border-zinc-600'
+                        ? 'bg-white/14 border-[#38bdf8] border-t-2'
+                        : 'bg-black/74 border-white/10 hover:border-white/30'
                     }`}
                   >
                     <VehicleSilhouetteSvg
@@ -1092,20 +1094,26 @@ export function GameGarageScreen({
                       className="w-full h-12"
                     />
                     <div className="mt-1.5 flex items-center justify-between gap-1.5">
-                      <span className="font-display text-xs font-bold uppercase tracking-wide text-zinc-100 truncate">
+                      <span className="font-display text-sm font-medium uppercase tracking-wide text-zinc-100 truncate">
                         {v.name}
                       </span>
-                      {!owned && <Lock className="w-3 h-3 text-zinc-500 shrink-0" />}
+                      {!owned && <Lock className="w-3 h-3 text-zinc-400 shrink-0" />}
                     </div>
-                    <div className="mt-0.5 font-mono text-[10px] text-zinc-400 tabular-nums">
-                      {owned ? 'In Garage' : `₹${v.priceInr.toLocaleString('en-IN')}`}
+                    <div className="mt-0.5 font-mono text-[10px] tabular-nums">
+                      {owned ? (
+                        <span className="text-[#38bdf8]">In Garage</span>
+                      ) : (
+                        <span className="text-emerald-400">
+                          ₹{v.priceInr.toLocaleString('en-IN')}
+                        </span>
+                      )}
                     </div>
                   </button>
                 );
               })}
             </div>
 
-            {/* Right Action Cluster: Customize + START DRIVING */}
+            {/* Right Action Cluster: LS Customs + START DRIVING */}
             <div className="flex items-stretch gap-2 shrink-0">
               <button
                 type="button"
@@ -1113,16 +1121,16 @@ export function GameGarageScreen({
                   soundEngine.playUiClick();
                   setActiveTab('customize');
                 }}
-                className="px-4 py-3.5 bg-[#12161f] hover:bg-[#1a202c] border border-zinc-700 text-zinc-200 hover:text-white font-display text-xs font-bold tracking-[0.14em] uppercase flex items-center gap-2 transition-colors cursor-pointer"
+                className="px-4 py-3.5 bg-black/76 hover:bg-white/12 backdrop-blur-md border border-white/15 text-zinc-200 hover:text-white font-display text-sm font-medium tracking-[0.14em] uppercase flex items-center gap-2 transition-colors cursor-pointer"
               >
-                <Wrench className="w-4 h-4 text-[#f97316]" />
+                <Wrench className="w-4 h-4 text-[#38bdf8]" />
                 <span className="hidden sm:inline">Customize</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleBuyOrSelect}
-                className="px-7 py-3.5 bg-[#f97316] hover:bg-[#fb923c] text-zinc-950 font-display text-sm sm:text-base font-extrabold tracking-[0.16em] uppercase flex items-center justify-center gap-2 transition-colors cursor-pointer min-w-[205px]"
+                className="px-7 py-3.5 bg-white hover:bg-[#38bdf8] text-zinc-950 font-display text-base font-medium tracking-[0.16em] uppercase flex items-center justify-center gap-2 transition-colors cursor-pointer min-w-[205px]"
               >
                 <Play className="w-4 h-4 fill-current" />
                 {isOwned
@@ -1136,21 +1144,21 @@ export function GameGarageScreen({
 
       {/* MAP VIEW (Complete 14-District Real-Geography Kerala Map + Local Deploy) */}
       {activeTab === 'map' && (
-        <div className="fixed inset-0 top-16 z-25 bg-[#090b0f]/96 overflow-y-auto p-5 sm:p-8">
+        <div className="fixed inset-0 top-14 z-25 bg-[#07090d]/96 overflow-y-auto p-5 sm:p-8">
           <div className="max-w-6xl mx-auto space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
               <div>
-                <div className="font-mono text-[10px] uppercase tracking-[0.24em] text-[#f97316]">
+                <div className="font-mono text-[10px] uppercase tracking-[0.24em] text-[#38bdf8]">
                   Project Kerala · 14 Districts Connected
                 </div>
-                <h2 className="mt-1 font-display text-2xl font-bold uppercase tracking-wider text-white">
+                <h2 className="mt-1 font-display text-3xl font-medium uppercase tracking-wider text-white">
                   Statewide Route & Deployment Map
                 </h2>
               </div>
               <button
                 type="button"
                 onClick={() => onLaunchPlay({ mode: 'free_drive' })}
-                className="px-5 py-2.5 bg-[#f97316] hover:bg-[#fb923c] text-zinc-950 font-display text-xs font-extrabold tracking-[0.14em] uppercase cursor-pointer"
+                className="px-5 py-2.5 bg-white hover:bg-[#38bdf8] text-zinc-950 font-display text-sm font-medium tracking-[0.14em] uppercase transition-colors cursor-pointer"
               >
                 Drive Current Sector
               </button>
@@ -1164,10 +1172,10 @@ export function GameGarageScreen({
             />
 
             <div>
-              <h3 className="font-display text-xs font-bold uppercase tracking-[0.18em] text-zinc-400 mb-3">
+              <h3 className="font-display text-sm font-medium uppercase tracking-[0.18em] text-zinc-400 mb-3">
                 Quick GPS Waypoints · MUD-01 Malabar Sector
               </h3>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {MUD01_LANDMARKS.slice(0, 8).map((lm) => {
                   const found = discoveredLandmarks.includes(lm.id);
                   return (
@@ -1175,13 +1183,13 @@ export function GameGarageScreen({
                       key={lm.id}
                       type="button"
                       onClick={() => onLaunchPlay({ mode: 'map', landmarkId: lm.id })}
-                      className="p-3 text-left bg-[#11151d] hover:bg-[#171d28] border border-zinc-800 hover:border-[#f97316] transition-colors cursor-pointer"
+                      className="p-3 text-left bg-black/70 hover:bg-white/10 border border-white/10 hover:border-[#38bdf8] transition-colors cursor-pointer"
                     >
                       <div className="flex items-center justify-between">
-                        <span className="font-display text-xs font-bold uppercase text-zinc-100 truncate">
+                        <span className="font-display text-sm font-medium uppercase text-zinc-100 truncate">
                           {lm.name}
                         </span>
-                        <Compass className="w-3.5 h-3.5 text-[#f97316] shrink-0" />
+                        <Compass className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
                       </div>
                       <div className="mt-1 font-mono text-[10px] text-zinc-500">
                         {found ? 'Discovered' : 'Unexplored'}
@@ -1195,9 +1203,9 @@ export function GameGarageScreen({
         </div>
       )}
 
-      {/* ONLINE MULTIPLAYER VIEW (Real Networked Rooms, Convoys, Co-op & Friends) */}
+      {/* ONLINE MULTIPLAYER VIEW (GTA Online Session & Convoy Hub) */}
       {activeTab === 'online' && (
-        <div className="fixed inset-0 top-16 z-25 bg-[#090b0f]/96 overflow-hidden p-3 sm:p-5">
+        <div className="fixed inset-0 top-14 z-25 bg-[#07090d]/96 overflow-hidden p-3 sm:p-5">
           <div className="h-full max-w-6xl mx-auto">
             <MultiplayerHubModal
               mode="embedded"
@@ -1212,51 +1220,51 @@ export function GameGarageScreen({
 
       {/* CAREER VIEW (Missions & Contracts) */}
       {activeTab === 'career' && (
-        <div className="fixed inset-0 top-16 z-25 bg-[#090b0f]/96 overflow-y-auto p-5 sm:p-8">
+        <div className="fixed inset-0 top-14 z-25 bg-[#07090d]/96 overflow-y-auto p-5 sm:p-8">
           <div className="max-w-5xl mx-auto space-y-6">
-            <div className="flex flex-wrap items-end justify-between gap-4 border-b border-zinc-800 pb-4">
+            <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-4">
               <div>
-                <div className="font-mono text-[10px] uppercase tracking-[0.24em] text-[#f97316]">
+                <div className="font-mono text-[10px] uppercase tracking-[0.24em] text-[#38bdf8]">
                   Driver Career & Cargo Logistics
                 </div>
-                <h2 className="mt-1 font-display text-2xl font-bold uppercase tracking-wider text-white">
-                  Level {career.level} · {career.xp} XP · {odometerKm.toFixed(1)} km Driven
+                <h2 className="mt-1 font-display text-3xl font-medium uppercase tracking-wider text-white">
+                  Rank {career.level} · {career.xp} RP · {odometerKm.toFixed(1)} km Driven
                 </h2>
               </div>
-              <div className="font-mono text-sm text-zinc-300 tabular-nums">
-                {career.completedMissionIds.length} / {PHASE14_MISSIONS.length} Contracts Complete
+              <div className="font-mono text-xs text-zinc-300 tabular-nums">
+                {career.completedMissionIds.length} / {PHASE14_MISSIONS.length} Jobs Complete
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               {PHASE14_MISSIONS.map((m) => {
                 const done = career.completedMissionIds.includes(m.id);
                 return (
                   <div
                     key={m.id}
-                    className="p-4 bg-[#10141c] border border-zinc-800 flex flex-col justify-between gap-3"
+                    className="p-4 bg-black/72 border border-white/10 hover:border-white/25 transition-colors flex flex-col justify-between gap-3"
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-display text-sm font-bold uppercase tracking-wide text-white">
+                        <span className="font-display text-base font-medium uppercase tracking-wide text-white">
                           {m.title}
                         </span>
-                        <span className="font-mono text-xs text-[#f97316] font-semibold tabular-nums">
+                        <span className="font-display text-base font-medium text-emerald-400 tabular-nums">
                           ₹{m.baseRewardInr.toLocaleString('en-IN')}
                         </span>
                       </div>
                       <p className="mt-1 text-xs text-zinc-400 leading-relaxed">{m.description}</p>
                     </div>
-                    <div className="flex items-center justify-between pt-2 border-t border-zinc-800/80">
-                      <span className="font-mono text-[10px] uppercase text-zinc-500">
+                    <div className="flex items-center justify-between pt-2 border-t border-white/10">
+                      <span className="font-mono text-[10px] uppercase text-zinc-400">
                         {m.difficulty} · {m.cargoWeightKg} kg {done ? '· Completed' : ''}
                       </span>
                       <button
                         type="button"
                         onClick={() => onLaunchPlay({ mode: 'missions', missionId: m.id })}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#f97316] hover:bg-[#fb923c] text-zinc-950 font-display text-[11px] font-bold uppercase tracking-wider cursor-pointer"
+                        className="inline-flex items-center gap-1 px-3.5 py-1.5 bg-white hover:bg-[#38bdf8] text-zinc-950 font-display text-xs font-medium uppercase tracking-wider transition-colors cursor-pointer"
                       >
-                        Deploy
+                        Start Job
                         <ChevronRight className="w-3.5 h-3.5" />
                       </button>
                     </div>
@@ -1270,11 +1278,11 @@ export function GameGarageScreen({
 
       {/* SETTINGS VIEW */}
       {activeTab === 'settings' && (
-        <div className="fixed inset-0 top-16 z-25 bg-[#090b0f]/96 overflow-y-auto p-5 sm:p-8">
+        <div className="fixed inset-0 top-14 z-25 bg-[#07090d]/96 overflow-y-auto p-5 sm:p-8">
           <div className="max-w-2xl mx-auto space-y-6">
-            <div className="border-b border-zinc-800 pb-4 flex items-center gap-2.5">
-              <Sliders className="w-5 h-5 text-[#f97316]" />
-              <h2 className="font-display text-2xl font-bold uppercase tracking-wider text-white">
+            <div className="border-b border-white/10 pb-4 flex items-center gap-2.5">
+              <Sliders className="w-5 h-5 text-[#38bdf8]" />
+              <h2 className="font-display text-3xl font-medium uppercase tracking-wider text-white">
                 Simulator Settings
               </h2>
             </div>
@@ -1284,7 +1292,7 @@ export function GameGarageScreen({
               <label className="font-mono text-[11px] uppercase tracking-[0.2em] text-zinc-400">
                 Graphics Preset
               </label>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 gap-1.5">
                 {(['low', 'medium', 'high'] as GraphicsQuality[]).map((q) => (
                   <button
                     key={q}
@@ -1294,10 +1302,10 @@ export function GameGarageScreen({
                       useGameStore.getState().setGraphicsQuality(q);
                       persistCurrentState();
                     }}
-                    className={`py-2.5 font-display text-xs font-bold uppercase tracking-wider border cursor-pointer ${
+                    className={`py-2.5 font-display text-sm font-medium uppercase tracking-wider border cursor-pointer transition-colors ${
                       graphicsQuality === q
-                        ? 'bg-[#f97316] text-zinc-950 border-[#f97316]'
-                        : 'bg-[#11151d] text-zinc-300 border-zinc-800 hover:border-zinc-600'
+                        ? 'bg-white text-zinc-950 border-white'
+                        : 'bg-black/70 text-zinc-300 border-white/12 hover:border-white/30'
                     }`}
                   >
                     {q}
@@ -1320,7 +1328,11 @@ export function GameGarageScreen({
                   }}
                   className="inline-flex items-center gap-1.5 font-mono text-xs text-zinc-300 hover:text-white cursor-pointer"
                 >
-                  {audioMuted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4 text-[#f97316]" />}
+                  {audioMuted ? (
+                    <VolumeX className="w-4 h-4 text-red-400" />
+                  ) : (
+                    <Volume2 className="w-4 h-4 text-[#38bdf8]" />
+                  )}
                   {audioMuted ? 'Muted' : 'Active'}
                 </button>
               </div>
@@ -1335,7 +1347,7 @@ export function GameGarageScreen({
                   soundEngine.setMuteAndVolume(audioMuted, v);
                   persistCurrentState();
                 }}
-                className="w-full accent-[#f97316]"
+                className="w-full mud-slider"
               />
             </div>
 
@@ -1344,7 +1356,7 @@ export function GameGarageScreen({
               <label className="font-mono text-[11px] uppercase tracking-[0.2em] text-zinc-400">
                 On-Screen Touch Controls
               </label>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 gap-1.5">
                 {(['auto', 'on', 'off'] as const).map((mode) => (
                   <button
                     key={mode}
@@ -1354,10 +1366,10 @@ export function GameGarageScreen({
                       useGameStore.getState().setTouchControlsOverride(mode);
                       persistCurrentState();
                     }}
-                    className={`py-2.5 font-display text-xs font-bold uppercase tracking-wider border cursor-pointer ${
+                    className={`py-2.5 font-display text-sm font-medium uppercase tracking-wider border cursor-pointer transition-colors ${
                       touchControlsOverride === mode
-                        ? 'bg-[#f97316] text-zinc-950 border-[#f97316]'
-                        : 'bg-[#11151d] text-zinc-300 border-zinc-800 hover:border-zinc-600'
+                        ? 'bg-white text-zinc-950 border-white'
+                        : 'bg-black/70 text-zinc-300 border-white/12 hover:border-white/30'
                     }`}
                   >
                     {mode}
@@ -1369,9 +1381,9 @@ export function GameGarageScreen({
         </div>
       )}
 
-      {/* Subtle Workshop Toast Feedback */}
+      {/* Subtle GTA Notification Strip */}
       {toastMsg && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 bg-[#141922] border border-[#f97316] font-mono text-xs text-zinc-100">
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 bg-black/88 backdrop-blur-md border border-white/15 border-t-2 border-t-[#38bdf8] font-mono text-xs text-zinc-100">
           {toastMsg}
         </div>
       )}

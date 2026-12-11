@@ -223,55 +223,55 @@ export function MainGameMenu({
       />
 
       {/* TOP STATUS BAR */}
-      <header className="relative z-20 h-16 px-6 sm:px-10 flex items-center justify-between gap-4 border-b border-white/10">
+      <header className="relative z-20 h-14 px-6 sm:px-10 bg-black/72 backdrop-blur-md flex items-center justify-between gap-4 border-b border-white/10">
         <button
           type="button"
           onClick={onBackToGarage}
-          className="flex items-center gap-2 font-display text-xs font-bold tracking-[0.14em] uppercase text-zinc-300 hover:text-[#facc15] transition-colors"
+          className="flex items-center gap-2 font-display text-sm font-medium tracking-[0.14em] uppercase text-zinc-300 hover:text-[#38bdf8] transition-colors cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>BACK TO 3D GARAGE</span>
+          <span>Back to 3D Garage</span>
         </button>
 
-        <div className="flex items-center gap-4 font-mono text-xs tabular-nums">
-          <span className="hidden sm:inline text-zinc-300">
-            ACTIVE RIG: <strong className="text-white">{activeVehicle.name}</strong>
+        <div className="flex items-center gap-4 tabular-nums">
+          <span className="hidden sm:inline font-mono text-xs text-zinc-300">
+            ACTIVE RIG: <span className="text-white">{activeVehicle.name}</span>
           </span>
-          <span className="hidden md:inline text-zinc-500">·</span>
-          <span className="hidden md:inline text-zinc-300">LVL {career.level}</span>
-          <span className="px-3 py-1.5 bg-[#0d1117]/90 border border-white/15 font-bold text-[#facc15]">
+          <span className="hidden md:inline text-white/20">|</span>
+          <span className="hidden md:inline font-mono text-xs text-zinc-400">RP {career.level}</span>
+          <span className="font-display text-xl font-medium tracking-wider text-emerald-400">
             {formatInr(moneyInr)}
           </span>
         </div>
       </header>
 
       {/* MAIN GAME MENU COLUMN */}
-      <main className="relative z-20 h-[calc(100vh-4rem)] px-6 sm:px-12 lg:px-16 py-6 sm:py-10 flex flex-col justify-between max-w-2xl">
+      <main className="relative z-20 h-[calc(100vh-3.5rem)] px-6 sm:px-12 lg:px-16 py-6 sm:py-10 flex flex-col justify-between max-w-2xl">
         {/* Title Lockup */}
         <div>
-          <p className="font-mono text-xs tracking-[0.22em] uppercase text-[#f97316] font-semibold">
-            KERALA OFF-ROAD DRIVING SIMULATOR
+          <p className="font-mono text-[10px] tracking-[0.26em] uppercase text-[#38bdf8]">
+            Kerala Open-World Driving Simulator
           </p>
-          <h1 className="font-display italic font-bold text-5xl sm:text-6xl tracking-[0.04em] leading-none mt-1">
+          <h1 className="font-display text-5xl sm:text-6xl font-medium tracking-[0.1em] uppercase leading-none mt-1.5 gta-hud-shadow">
             <span className="text-white">MUD</span>
-            <span className="text-[#f97316]">LANDS</span>
+            <span className="text-[#38bdf8]">LANDS</span>
           </h1>
         </div>
 
         {/* 8 Real Game Mode & System Actions */}
         <nav
           aria-label="Main Game Menu"
-          className="my-auto py-4 flex flex-col gap-2 max-w-[430px] overflow-y-auto"
+          className="my-auto py-4 flex flex-col gap-1.5 max-w-[430px] overflow-y-auto"
         >
           {menuItems.map(({ id, label, sublabel, primary, Icon, onClick }) => (
             <button
               key={id}
               type="button"
               onClick={onClick}
-              className={`group relative w-full px-4 py-2.5 text-left border transition-all duration-150 flex items-center justify-between gap-3 focus-visible:outline-2 focus-visible:outline-[#facc15] ${
+              className={`group relative w-full px-4 py-2.5 text-left border transition-all duration-150 flex items-center justify-between gap-3 cursor-pointer backdrop-blur-md ${
                 primary
-                  ? 'bg-gradient-to-r from-[#f97316] to-[#ea580c] hover:from-[#fb923c] hover:to-[#f97316] border-[#facc15]/75 text-zinc-950 shadow-xl'
-                  : 'bg-[#0d1118]/86 hover:bg-[#171d27]/95 border-white/12 hover:border-[#f97316]/80 text-white hover:translate-x-1'
+                  ? 'bg-white hover:bg-[#38bdf8] border-white text-zinc-950'
+                  : 'bg-black/74 hover:bg-white border-white/10 hover:border-white text-white hover:text-zinc-950'
               }`}
             >
               <div className="min-w-0">
@@ -280,16 +280,18 @@ export function MainGameMenu({
                     className={`w-4 h-4 shrink-0 ${
                       primary
                         ? 'text-zinc-950 fill-current'
-                        : 'text-[#f97316] group-hover:text-[#facc15]'
+                        : 'text-[#38bdf8] group-hover:text-zinc-950'
                     }`}
                   />
-                  <span className="font-display text-sm sm:text-base font-bold tracking-[0.14em] uppercase">
+                  <span className="font-display text-base font-medium tracking-[0.14em] uppercase">
                     {label}
                   </span>
                 </div>
                 <p
                   className={`text-[11px] mt-0.5 truncate pl-[26px] ${
-                    primary ? 'text-zinc-950/80 font-medium' : 'text-zinc-400'
+                    primary
+                      ? 'text-zinc-900/75'
+                      : 'text-zinc-400 group-hover:text-zinc-800'
                   }`}
                 >
                   {sublabel}
@@ -297,7 +299,7 @@ export function MainGameMenu({
               </div>
               <ChevronRight
                 className={`w-4 h-4 shrink-0 transition-transform group-hover:translate-x-0.5 ${
-                  primary ? 'text-zinc-950' : 'text-zinc-500 group-hover:text-[#facc15]'
+                  primary ? 'text-zinc-950' : 'text-zinc-400 group-hover:text-zinc-950'
                 }`}
               />
             </button>
@@ -305,7 +307,7 @@ export function MainGameMenu({
         </nav>
 
         {/* Quiet Bottom World Summary */}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-zinc-400">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] font-mono text-zinc-400">
           <span>MUD-01 VILLAGE VALLEY</span>
           <span aria-hidden="true">·</span>
           <span>RIGHT-HAND-DRIVE COCKPIT</span>
@@ -316,14 +318,13 @@ export function MainGameMenu({
 
       {/* NEW GAME CONFIRMATION DIALOG */}
       {confirmNewGame && (
-        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-[#10141c] border border-white/15 shadow-2xl">
-            <div className="h-[3px] w-full bg-gradient-to-r from-[#f97316] to-[#facc15]" />
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-[#0a0d14] border border-white/15 border-t-2 border-t-[#38bdf8] shadow-2xl">
             <div className="p-6 space-y-4">
               <div className="flex items-start gap-3">
                 <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
                 <div>
-                  <h2 className="font-display text-lg font-bold tracking-wider uppercase text-white">
+                  <h2 className="font-display text-xl font-medium tracking-wider uppercase text-white">
                     Start New Game?
                   </h2>
                   <p className="text-xs text-zinc-300 mt-1.5 leading-relaxed">
@@ -334,18 +335,18 @@ export function MainGameMenu({
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2.5 pt-2">
+              <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setConfirmNewGame(false)}
-                  className="px-4 py-2 bg-[#181e28] hover:bg-[#232b3a] border border-white/12 font-display text-xs font-bold tracking-wider uppercase text-zinc-200"
+                  className="px-4 py-2 bg-white/8 hover:bg-white/15 border border-white/12 font-display text-sm font-medium tracking-wider uppercase text-zinc-200 cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleConfirmNewGame()}
-                  className="px-4 py-2 bg-[#f97316] hover:bg-[#fb923c] text-zinc-950 font-display text-xs font-bold tracking-wider uppercase"
+                  className="px-4 py-2 bg-white hover:bg-[#38bdf8] text-zinc-950 font-display text-sm font-medium tracking-wider uppercase cursor-pointer"
                 >
                   Confirm New Game
                 </button>

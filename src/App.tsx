@@ -577,6 +577,10 @@ export default function App() {
         setGarageInitialTab('garage');
         navigate('/garage');
       }}
+      onOpenOnline={() => {
+        setGarageInitialTab('online');
+        navigate('/garage');
+      }}
       onContinueGame={() => handleLaunchPlay({ mode: 'free_drive' })}
       onOpenSettings={() => {
         setGarageInitialTab('settings');

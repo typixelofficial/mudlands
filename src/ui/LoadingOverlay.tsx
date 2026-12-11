@@ -6,23 +6,23 @@ export function LoadingOverlay() {
   if (isPhysicsReady) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0e1013] text-white px-6">
-      <div className="w-full max-w-md border border-white/10 bg-[#14171c] p-8">
-        <div className="h-1 w-14 bg-orange-500 mb-5" />
-        <h1 className="font-display text-4xl font-bold tracking-[0.14em] text-white">
+    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#06080d] text-white px-6">
+      <div className="w-full max-w-md border border-white/12 border-t-2 border-t-[#38bdf8] bg-[#0b0e14]/95 p-8 shadow-[0_24px_80px_rgba(0,0,0,0.85)]">
+        <div className="h-[2px] w-12 bg-[#38bdf8] mb-5" />
+        <h1 className="font-display text-5xl font-medium tracking-[0.2em] text-white uppercase leading-none">
           MUDLANDS
         </h1>
-        <p className="mt-1.5 text-xs font-medium tracking-[0.22em] text-orange-400">
-          OFFROAD. EXPLORE. CONQUER.
+        <p className="mt-2 font-mono text-[10px] tracking-[0.26em] text-[#38bdf8] uppercase">
+          KERALA OPEN WORLD · LOADING SESSION
         </p>
 
         <div className="mt-8 space-y-2 text-xs text-zinc-400">
           <div className="flex items-center justify-between">
-            <span>Loading MUD-01 · Village Valley</span>
-            <span className="font-mono text-zinc-300">Rapier3D</span>
+            <span>Streaming Kerala Terrain &amp; Vehicles</span>
+            <span className="font-mono text-[11px] text-zinc-300">Rapier3D</span>
           </div>
-          <div className="h-1.5 w-full bg-zinc-800 overflow-hidden">
-            <div className="h-full w-2/3 bg-orange-500 transition-transform duration-300" />
+          <div className="h-1 w-full bg-white/10 overflow-hidden">
+            <div className="h-full w-2/3 bg-[#38bdf8] transition-transform duration-300" />
           </div>
         </div>
       </div>

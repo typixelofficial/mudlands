@@ -243,7 +243,7 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
         <button
           type="button"
           onClick={() => setHudCollapsed(false)}
-          className="pointer-events-auto ml-auto flex h-9 items-center gap-1.5 rounded-lg border border-white/14 bg-[#111317]/90 px-3 text-xs font-semibold text-zinc-200 hover:border-orange-500 hover:text-white"
+          className="pointer-events-auto ml-auto flex h-8 items-center gap-1.5 border border-white/15 bg-black/75 backdrop-blur-md px-3 font-display text-xs font-medium tracking-[0.14em] uppercase text-zinc-200 hover:bg-white hover:text-zinc-950 transition-colors cursor-pointer"
         >
           <Eye className="h-3.5 w-3.5" />
           <span>Show HUD</span>
@@ -257,30 +257,27 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
       {/* === FUNCTIONAL REAR CAMERA REVERSE PARKING GUIDELINES OVERLAY === */}
       {cameraMode === 'rear_cam' && (
         <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between">
-          {/* Top Rear-Cam Bar */}
           <div className="flex items-center justify-center pt-4">
-            <div className="pointer-events-auto flex items-center gap-3 rounded-lg border border-orange-500/40 bg-[#0d1014]/90 px-4 py-1.5 text-xs font-mono text-white">
-              <span className="h-2 w-2 rounded-full bg-red-500" />
-              <span className="font-bold tracking-widest text-orange-400">REAR VIEW CAMERA</span>
-              <span className="text-zinc-400">|</span>
+            <div className="pointer-events-auto flex items-center gap-3 border border-white/15 border-t-2 border-t-[#38bdf8] bg-black/82 backdrop-blur-md px-4 py-1.5 text-xs font-mono text-white">
+              <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
+              <span className="tracking-widest text-[#38bdf8]">REAR VIEW CAMERA</span>
+              <span className="text-zinc-500">|</span>
               <span className="text-zinc-300">CHECK SURROUNDINGS</span>
               <button
                 type="button"
                 onClick={toggleRearCamera}
-                className="ml-2 rounded bg-white/12 px-2 py-0.5 text-[10px] font-bold uppercase text-white hover:bg-orange-500 hover:text-black"
+                className="ml-2 bg-white/12 px-2 py-0.5 text-[10px] uppercase text-white hover:bg-white hover:text-zinc-950 transition-colors cursor-pointer"
               >
                 Exit
               </button>
             </div>
           </div>
 
-          {/* Steering-Reactive Reverse Guide Trajectories */}
           <svg
             viewBox="0 0 1000 500"
             preserveAspectRatio="none"
             className="mx-auto mb-6 h-[52vh] w-[min(92vw,860px)] opacity-85"
           >
-            {/* Left dynamic guide curve */}
             <path
               d={`M 230 490 Q ${315 + steerBend * 0.5} 300 ${365 + steerBend} 120`}
               fill="none"
@@ -288,7 +285,6 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
               strokeWidth="4"
               strokeLinecap="round"
             />
-            {/* Right dynamic guide curve */}
             <path
               d={`M 770 490 Q ${685 + steerBend * 0.5} 300 ${635 + steerBend} 120`}
               fill="none"
@@ -296,16 +292,14 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
               strokeWidth="4"
               strokeLinecap="round"
             />
-            {/* Center reference line */}
             <path
               d={`M 500 490 Q ${500 + steerBend * 0.45} 310 ${500 + steerBend} 135`}
               fill="none"
-              stroke="#facc15"
+              stroke="#38bdf8"
               strokeWidth="2"
               strokeDasharray="8 8"
               opacity="0.7"
             />
-            {/* Distance bars: Green (3m), Amber (1.5m), Red (0.5m bumper caution) */}
             <line
               x1={352 + steerBend * 0.85}
               y1="175"
@@ -336,40 +330,58 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
         </div>
       )}
 
-      {/* === TOP-LEFT: COMPACT MINIMAP + CLOCK + DISTRICT === */}
-      <div className="pointer-events-auto absolute left-3.5 top-3.5 flex flex-col gap-2">
+      {/* === TOP-LEFT: ACTIVE MISSION OBJECTIVE ONLY (KEEPS SKYLINE CLEAR) === */}
+      {career.activeMission && activeMissionDef && (
+        <div className="pointer-events-auto absolute left-4 top-4 max-w-[250px] bg-black/78 backdrop-blur-md border border-white/12 border-t-2 border-t-[#f5c542] px-3.5 py-2.5 shadow-xl">
+          <div className="font-mono text-[9.5px] uppercase tracking-[0.2em] text-[#f5c542]">
+            {career.activeMission.cargoLoaded ? 'Deliver Cargo' : 'Load Cargo'}
+          </div>
+          <div className="mt-0.5 truncate font-display text-base font-medium tracking-wide uppercase text-white">
+            {activeMissionDef.title}
+          </div>
+          <div className="mt-0.5 text-[11px] text-zinc-300 truncate">
+            {career.activeMission.cargoLoaded
+              ? activeMissionDef.delivery.name
+              : activeMissionDef.pickup.name}
+          </div>
+        </div>
+      )}
+
+      {/* === BOTTOM-LEFT: CLASSIC GTA V RECTANGULAR RADAR + HEALTH / FUEL BARS === */}
+      <div className="pointer-events-auto absolute bottom-4 left-4 flex flex-col gap-1">
         <div
           onClick={() => openPanel('kerala_map')}
           role="button"
           tabIndex={0}
           onKeyDown={(e) => e.key === 'Enter' && openPanel('kerala_map')}
           title="Click to open 14-District Kerala Map (K)"
-          className="group relative overflow-hidden rounded-xl border border-white/15 bg-[#0e1217]/92 p-1.5 shadow-xl transition hover:border-orange-500/60"
+          className="group relative overflow-hidden border border-white/20 bg-black/82 backdrop-blur-md p-1 shadow-2xl transition hover:border-[#38bdf8] cursor-pointer"
         >
           <svg
-            width={radarSize}
-            height={radarSize}
+            width={168}
+            height={118}
             viewBox={`0 0 ${radarSize} ${radarSize}`}
-            className="block rounded-lg bg-[#111921]"
+            preserveAspectRatio="xMidYMid slice"
+            className="block bg-[#0b1118]"
           >
-            <polyline points={creekPolyline} fill="none" stroke="#1e3a5f" strokeWidth="4" />
+            <polyline points={creekPolyline} fill="none" stroke="#163350" strokeWidth="4" />
             <polyline points={polylinePoints(NH66_HIGHWAY_PATH, radarSize)} fill="none" stroke="#64748b" strokeWidth="2.8" />
             <polyline points={polylinePoints(SH17_STATE_HIGHWAY_PATH, radarSize)} fill="none" stroke="#475569" strokeWidth="2.2" />
             <polyline points={polylinePoints(ASPHALT_ROAD_PATH, radarSize)} fill="none" stroke="#94a3b8" strokeWidth="1.8" />
             <polyline points={polylinePoints(VILLAGE_MARKET_ROAD_PATH, radarSize)} fill="none" stroke="#78716c" strokeWidth="1.5" />
-            <polyline points={polylinePoints(PLANTATION_MUD_ROAD_PATH, radarSize)} fill="none" stroke="#92400e" strokeWidth="1.5" />
-            <polyline points={polylinePoints(GRAVEL_TRAIL_EAST, radarSize)} fill="none" stroke="#a16207" strokeWidth="1.3" strokeDasharray="3 2" />
-            <polyline points={polylinePoints(GRAVEL_TRAIL_WEST, radarSize)} fill="none" stroke="#a16207" strokeWidth="1.3" strokeDasharray="3 2" />
+            <polyline points={polylinePoints(PLANTATION_MUD_ROAD_PATH, radarSize)} fill="none" stroke="#85583a" strokeWidth="1.5" />
+            <polyline points={polylinePoints(GRAVEL_TRAIL_EAST, radarSize)} fill="none" stroke="#9a7b4f" strokeWidth="1.3" strokeDasharray="3 2" />
+            <polyline points={polylinePoints(GRAVEL_TRAIL_WEST, radarSize)} fill="none" stroke="#9a7b4f" strokeWidth="1.3" strokeDasharray="3 2" />
             {TOLL_PLAZAS.map((tp) => {
               const [tx, tz] = mapToRadar(tp.x, tp.z, radarSize);
-              return <rect key={tp.id} x={tx - 2.5} y={tz - 2.5} width="5" height="5" fill="#f59e0b" rx="1" />;
+              return <rect key={tp.id} x={tx - 2.5} y={tz - 2.5} width="5" height="5" fill="#f5c542" rx="0.5" />;
             })}
             {navTarget && (() => {
               const [nx, nz] = mapToRadar(navTarget.x, navTarget.z, radarSize);
               return (
                 <g>
-                  <line x1={playerRx} y1={playerRz} x2={nx} y2={nz} stroke="#f97316" strokeWidth="1.2" strokeDasharray="3 3" opacity="0.7" />
-                  <circle cx={nx} cy={nz} r="3.8" fill="#f97316" stroke="#fff" strokeWidth="1" />
+                  <line x1={playerRx} y1={playerRz} x2={nx} y2={nz} stroke="#a855f7" strokeWidth="1.5" strokeDasharray="3 2.5" opacity="0.85" />
+                  <circle cx={nx} cy={nz} r="3.6" fill="#38bdf8" stroke="#ffffff" strokeWidth="1" />
                 </g>
               );
             })()}
@@ -391,8 +403,8 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
                   cx={rx}
                   cy={rz}
                   r={isLeader ? 3.4 : isConvoy ? 2.9 : 2.4}
-                  fill={isLeader ? '#facc15' : isConvoy ? '#22d3ee' : '#34d399'}
-                  stroke="#090d12"
+                  fill={isLeader ? '#f5c542' : isConvoy ? '#38bdf8' : '#4ade80'}
+                  stroke="#07090d"
                   strokeWidth="0.9"
                 />
               );
@@ -417,225 +429,231 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
                     cy={tz}
                     r="4.2"
                     fill="none"
-                    stroke="#22d3ee"
+                    stroke="#f5c542"
                     strokeWidth="1.5"
                     strokeDasharray="2 1.5"
                   />
                 );
               })()}
-            {/* Player Heading Triangle */}
+            {/* Player Heading Arrow */}
             <g transform={`translate(${playerRx.toFixed(1)}, ${playerRz.toFixed(1)}) rotate(${telemetry.headingDeg.toFixed(1)})`}>
-              <polygon points="0,-6 4.5,5 0,2.5 -4.5,5" fill="#ffffff" stroke="#f97316" strokeWidth="1.1" />
+              <polygon points="0,-6 4.5,5 0,2.5 -4.5,5" fill="#ffffff" stroke="#07090d" strokeWidth="1.1" />
             </g>
           </svg>
 
-          <div className="mt-1.5 flex items-center justify-between px-1 font-mono text-[10px] text-zinc-300">
-            <span className="flex items-center gap-1 truncate text-orange-400">
-              <Compass className="h-3 w-3 shrink-0" />
-              <span>{formatDistance(navDistanceM, odometerKm)}</span>
-            </span>
-            <span className="flex items-center gap-1 text-zinc-400">
-              <Clock className="h-3 w-3" />
-              <span>{clockText}</span>
-            </span>
+          {/* Classic GTA V Dual Status Bars directly below Radar: Health (Green) & Fuel (Ice-Blue) */}
+          <div className="mt-1 grid grid-cols-2 gap-1">
+            <div className="h-[5px] bg-white/14 overflow-hidden" title={`Vehicle Health ${overallHealth}%`}>
+              <div
+                className={`h-full transition-[width] duration-150 ${
+                  overallHealth < 35 ? 'bg-red-500' : 'bg-emerald-500'
+                }`}
+                style={{ width: `${overallHealth}%` }}
+              />
+            </div>
+            <div className="h-[5px] bg-white/14 overflow-hidden" title={`Fuel ${Math.round(fuelPct)}%`}>
+              <div
+                className={`h-full transition-[width] duration-150 ${
+                  fuelPct < 18 ? 'bg-red-500' : 'bg-[#38bdf8]'
+                }`}
+                style={{ width: `${Math.round(fuelPct)}%` }}
+              />
+            </div>
           </div>
         </div>
 
-        {/* Subtle District & Wallet Line */}
-        <div className="flex items-center justify-between rounded-lg border border-white/10 bg-[#111419]/88 px-2.5 py-1 text-[11px]">
-          <span className="truncate font-semibold text-zinc-300">
-            {keralaGeoTelemetry.districtName}
+        {/* Sleek Location, Distance & Time Strip under GTA Radar */}
+        <div className="flex items-center justify-between gap-2 bg-black/72 backdrop-blur-md border border-white/10 px-2 py-1 font-mono text-[10px] text-zinc-300 tabular-nums">
+          <span className="truncate text-white">{keralaGeoTelemetry.districtName}</span>
+          <span className="flex items-center gap-1 text-[#38bdf8] shrink-0">
+            <Compass className="h-2.5 w-2.5" />
+            {formatDistance(navDistanceM, odometerKm)}
           </span>
-          <span className="font-mono font-bold text-orange-400">
-            ₹{moneyInr.toLocaleString('en-IN')}
+          <span className="flex items-center gap-1 text-zinc-400 shrink-0">
+            <Clock className="h-2.5 w-2.5" />
+            {clockText}
           </span>
         </div>
-
-        {/* Active Mission Objective Card (only when a contract is active) */}
-        {career.activeMission && activeMissionDef && (
-          <div className="max-w-[230px] rounded-xl border border-orange-500/35 bg-[#12151b]/92 px-3 py-2 text-xs shadow-lg">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-orange-400">
-              {career.activeMission.cargoLoaded ? 'Deliver Cargo' : 'Load Cargo'}
-            </div>
-            <div className="truncate font-semibold text-white">{activeMissionDef.title}</div>
-            <div className="mt-0.5 text-[11px] text-zinc-400">
-              {career.activeMission.cargoLoaded
-                ? activeMissionDef.delivery.name
-                : activeMissionDef.pickup.name}
-            </div>
-          </div>
-        )}
       </div>
 
-      {/* === TOP-RIGHT: CLEAN MINIMAL ACTION BAR === */}
-      <div className="pointer-events-auto absolute right-3.5 top-3.5 flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => {
-            soundEngine.playUiClick();
-            cycleCameraMode();
-          }}
-          title="Switch Camera (C)"
-          className="flex h-9 items-center gap-1.5 rounded-lg border border-white/14 bg-[#111419]/90 px-2.5 text-xs font-semibold text-zinc-200 transition hover:border-orange-500/60 hover:text-white"
-        >
-          <Camera className="h-3.5 w-3.5 text-orange-400" />
-          <span className="hidden sm:inline">
-            {cameraMode === 'cockpit' ? 'Cockpit' : cameraMode === 'chase' ? 'Chase' : 'Rear'}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            soundEngine.playUiClick();
-            toggleRearCamera();
-          }}
-          title="Rear Camera (3)"
-          className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition ${
-            cameraMode === 'rear_cam'
-              ? 'border-orange-500 bg-orange-500 text-black'
-              : 'border-white/14 bg-[#111419]/90 text-zinc-200 hover:border-orange-500/60 hover:text-white'
-          }`}
-        >
-          <Video className="h-3.5 w-3.5" />
-          <span className="hidden md:inline">Rear</span>
-        </button>
-
-        {cameraMode === 'cockpit' && (
+      {/* === TOP-RIGHT: GTA ACTION STRIP + ICONIC CASH GREEN READOUT === */}
+      <div className="pointer-events-auto absolute right-3.5 top-3.5 flex flex-col items-end gap-2">
+        <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={() => {
               soundEngine.playUiClick();
-              toggleCockpitDashFocus();
+              cycleCameraMode();
             }}
-            title="Zoom onto In-Vehicle Dashboard Screen"
-            className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition ${
-              cockpitDashFocus
-                ? 'border-orange-500 bg-orange-500 text-black'
-                : 'border-white/14 bg-[#111419]/90 text-zinc-200 hover:border-orange-500/60 hover:text-white'
+            title="Switch Camera (C)"
+            className="flex h-8 items-center gap-1.5 border border-white/12 bg-black/74 backdrop-blur-md px-2.5 font-display text-xs font-medium tracking-[0.12em] uppercase text-zinc-200 transition hover:bg-white hover:text-zinc-950 cursor-pointer"
+          >
+            <Camera className="h-3.5 w-3.5 text-[#38bdf8]" />
+            <span className="hidden sm:inline">
+              {cameraMode === 'cockpit' ? 'Cockpit' : cameraMode === 'chase' ? 'Chase' : 'Rear'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playUiClick();
+              toggleRearCamera();
+            }}
+            title="Rear Camera (3)"
+            className={`flex h-8 items-center gap-1.5 border px-2.5 font-display text-xs font-medium tracking-[0.12em] uppercase transition cursor-pointer backdrop-blur-md ${
+              cameraMode === 'rear_cam'
+                ? 'border-white bg-white text-zinc-950'
+                : 'border-white/12 bg-black/74 text-zinc-200 hover:bg-white hover:text-zinc-950'
             }`}
           >
-            <Monitor className="h-3.5 w-3.5" />
-            <span className="hidden md:inline">{cockpitDashFocus ? 'Drive View' : 'Dash View'}</span>
+            <Video className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">Rear</span>
           </button>
-        )}
 
-        <button
-          type="button"
-          onClick={() => {
-            soundEngine.playUiClick();
-            setCockpitDashFocus(false);
-            openInfotainment('music');
-          }}
-          title="Open Full Smart Vehicle Screen (/)"
-          className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition ${
-            musicPlaying || youtubeVideoId
-              ? 'border-orange-500/60 bg-[#1a1612]/92 text-orange-300 hover:bg-orange-500 hover:text-black'
-              : 'border-white/14 bg-[#111419]/90 text-zinc-200 hover:border-orange-500/60 hover:text-white'
-          }`}
-        >
-          {musicPlaying || youtubeVideoId ? (
-            <Music className="h-3.5 w-3.5" />
-          ) : (
-            <Monitor className="h-3.5 w-3.5" />
+          {cameraMode === 'cockpit' && (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playUiClick();
+                toggleCockpitDashFocus();
+              }}
+              title="Zoom onto In-Vehicle Dashboard Screen"
+              className={`flex h-8 items-center gap-1.5 border px-2.5 font-display text-xs font-medium tracking-[0.12em] uppercase transition cursor-pointer backdrop-blur-md ${
+                cockpitDashFocus
+                  ? 'border-white bg-white text-zinc-950'
+                  : 'border-white/12 bg-black/74 text-zinc-200 hover:bg-white hover:text-zinc-950'
+              }`}
+            >
+              <Monitor className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">{cockpitDashFocus ? 'Drive View' : 'Dash View'}</span>
+            </button>
           )}
-          <span className="hidden sm:inline">Screen</span>
-          {controllerConnected && <Bluetooth className="h-3 w-3 text-emerald-400" />}
-        </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            soundEngine.playUiClick();
-            openPanel('multiplayer');
-          }}
-          title="Online Multiplayer & Convoys (N)"
-          className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition ${
-            mpCurrentRoom
-              ? 'border-emerald-500/55 bg-emerald-950/75 text-emerald-200 hover:bg-emerald-500 hover:text-black'
-              : 'border-white/14 bg-[#111419]/90 text-zinc-200 hover:border-orange-500/60 hover:text-white'
-          }`}
-        >
-          <Globe className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">
-            {mpCurrentRoom ? `Online · ${mpCurrentRoom.playerCount}` : 'Online'}
-          </span>
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${
-              mpCurrentRoom
-                ? 'bg-emerald-400'
-                : mpStatus === 'connected'
-                  ? 'bg-amber-400'
-                  : 'bg-zinc-500'
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playUiClick();
+              setCockpitDashFocus(false);
+              openInfotainment('music');
+            }}
+            title="Open Full Smart Vehicle Screen (/)"
+            className={`flex h-8 items-center gap-1.5 border px-2.5 font-display text-xs font-medium tracking-[0.12em] uppercase transition cursor-pointer backdrop-blur-md ${
+              musicPlaying || youtubeVideoId
+                ? 'border-[#38bdf8]/60 bg-[#0b1926]/85 text-[#38bdf8] hover:bg-[#38bdf8] hover:text-zinc-950'
+                : 'border-white/12 bg-black/74 text-zinc-200 hover:bg-white hover:text-zinc-950'
             }`}
-          />
-        </button>
+          >
+            {musicPlaying || youtubeVideoId ? (
+              <Music className="h-3.5 w-3.5" />
+            ) : (
+              <Monitor className="h-3.5 w-3.5" />
+            )}
+            <span className="hidden sm:inline">Screen</span>
+            {controllerConnected && <Bluetooth className="h-3 w-3 text-emerald-400" />}
+          </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            soundEngine.playUiClick();
-            setControlsDrawerOpen((v) => !v);
-          }}
-          title="Vehicle Systems & Shortcuts"
-          className={`flex h-9 w-9 items-center justify-center rounded-lg border transition ${
-            controlsDrawerOpen
-              ? 'border-orange-500 bg-orange-500 text-black'
-              : 'border-white/14 bg-[#111419]/90 text-zinc-200 hover:border-orange-500/60 hover:text-white'
-          }`}
-        >
-          <SlidersHorizontal className="h-4 w-4" />
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playUiClick();
+              openPanel('multiplayer');
+            }}
+            title="Online Multiplayer & Convoys (N)"
+            className={`flex h-8 items-center gap-1.5 border px-2.5 font-display text-xs font-medium tracking-[0.12em] uppercase transition cursor-pointer backdrop-blur-md ${
+              mpCurrentRoom
+                ? 'border-[#38bdf8]/60 bg-[#0a1b29]/85 text-[#38bdf8] hover:bg-[#38bdf8] hover:text-zinc-950'
+                : 'border-white/12 bg-black/74 text-zinc-200 hover:bg-white hover:text-zinc-950'
+            }`}
+          >
+            <Globe className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">
+              {mpCurrentRoom ? `Online · ${mpCurrentRoom.playerCount}` : 'Online'}
+            </span>
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                mpCurrentRoom
+                  ? 'bg-emerald-400'
+                  : mpStatus === 'connected'
+                    ? 'bg-[#38bdf8]'
+                    : 'bg-zinc-500'
+              }`}
+            />
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setHudCollapsed(true)}
-          title="Hide HUD (F2)"
-          className="hidden h-9 w-9 items-center justify-center rounded-lg border border-white/14 bg-[#111419]/90 text-zinc-300 transition hover:border-white/30 hover:text-white sm:flex"
-        >
-          <EyeOff className="h-4 w-4" />
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playUiClick();
+              setControlsDrawerOpen((v) => !v);
+            }}
+            title="Vehicle Interaction Menu"
+            className={`flex h-8 w-8 items-center justify-center border transition cursor-pointer backdrop-blur-md ${
+              controlsDrawerOpen
+                ? 'border-white bg-white text-zinc-950'
+                : 'border-white/12 bg-black/74 text-zinc-200 hover:bg-white hover:text-zinc-950'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+          </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            soundEngine.playUiClick();
-            togglePaused();
-          }}
-          title="Pause & Settings (Esc)"
-          className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/14 bg-[#111419]/90 text-zinc-200 transition hover:border-orange-500/60 hover:text-white"
-        >
-          <Pause className="h-4 w-4" />
-        </button>
+          <button
+            type="button"
+            onClick={() => setHudCollapsed(true)}
+            title="Hide HUD (F2)"
+            className="hidden h-8 w-8 items-center justify-center border border-white/12 bg-black/74 backdrop-blur-md text-zinc-300 transition hover:bg-white hover:text-zinc-950 sm:flex cursor-pointer"
+          >
+            <EyeOff className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playUiClick();
+              togglePaused();
+            }}
+            title="Pause & Settings (Esc)"
+            className="flex h-8 w-8 items-center justify-center border border-white/12 bg-black/74 backdrop-blur-md text-zinc-200 transition hover:bg-white hover:text-zinc-950 cursor-pointer"
+          >
+            <Pause className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {/* Classic GTA V Floating Cash Readout (Top-Right) */}
+        <div className="pointer-events-none pr-0.5 text-right gta-hud-shadow">
+          <div className="font-display text-2xl sm:text-3xl font-medium tracking-wider text-emerald-400 leading-none tabular-nums">
+            ₹{moneyInr.toLocaleString('en-IN')}
+          </div>
+        </div>
       </div>
 
-      {/* === COLLAPSIBLE VEHICLE SYSTEMS DRAWER (CLOSED BY DEFAULT) === */}
+      {/* === GTA INTERACTION MENU — VEHICLE SYSTEMS DRAWER === */}
       {controlsDrawerOpen && (
-        <div className="pointer-events-auto absolute right-3.5 top-15 z-30 w-64 rounded-2xl border border-white/14 bg-[#11141a]/95 p-3.5 text-xs text-zinc-200 shadow-2xl">
-          <div className="mb-2.5 flex items-center justify-between">
-            <span className="font-display text-xs font-bold uppercase tracking-widest text-orange-400">
-              Vehicle Controls
+        <div className="pointer-events-auto absolute right-3.5 top-14 z-30 w-64 border border-white/15 border-t-2 border-t-[#38bdf8] bg-black/88 backdrop-blur-md p-3.5 text-xs text-zinc-200 shadow-2xl">
+          <div className="mb-2.5 flex items-center justify-between border-b border-white/10 pb-2">
+            <span className="font-display text-sm font-medium uppercase tracking-[0.16em] text-[#38bdf8]">
+              Interaction Menu
             </span>
             <button
               type="button"
               onClick={() => setControlsDrawerOpen(false)}
-              className="rounded p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+              className="p-1 text-zinc-400 hover:bg-white/10 hover:text-white cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
 
           {/* Drivetrain 2WD / 4H / 4L */}
-          <div className="mb-2.5 grid grid-cols-3 gap-1">
+          <div className="mb-2 grid grid-cols-3 gap-1">
             {DRIVETRAIN_MODES.map((m) => (
               <button
                 key={m}
                 type="button"
                 onClick={() => setDrivetrain(m)}
-                className={`rounded-lg py-1.5 font-mono text-[11px] font-bold transition ${
+                className={`py-1.5 font-mono text-[11px] transition cursor-pointer ${
                   drivetrain === m
-                    ? 'bg-orange-500 text-black'
-                    : 'bg-white/6 text-zinc-300 hover:bg-white/12'
+                    ? 'bg-white text-zinc-950 font-medium'
+                    : 'bg-white/7 text-zinc-300 hover:bg-white/14'
                 }`}
               >
                 {m}
@@ -644,12 +662,12 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
           </div>
 
           {/* Off-Road & Cabin Switches */}
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-2 gap-1">
             <button
               type="button"
               onClick={toggleDiffLock}
-              className={`rounded-lg py-2 font-semibold ${
-                diffLock ? 'bg-orange-500 text-black' : 'bg-white/6 text-zinc-300 hover:bg-white/12'
+              className={`py-2 text-xs transition cursor-pointer ${
+                diffLock ? 'bg-[#38bdf8] text-zinc-950' : 'bg-white/7 text-zinc-300 hover:bg-white/14'
               }`}
             >
               Diff Lock {diffLock ? 'ON' : 'OFF'}
@@ -657,15 +675,15 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
             <button
               type="button"
               onClick={toggleTransmissionMode}
-              className="rounded-lg bg-white/6 py-2 font-semibold text-zinc-200 hover:bg-white/12"
+              className="bg-white/7 py-2 text-xs text-zinc-200 hover:bg-white/14 cursor-pointer"
             >
               {transmissionMode === 'auto' ? 'Auto Gear' : 'Manual Gear'}
             </button>
             <button
               type="button"
               onClick={toggleHeadlights}
-              className={`flex items-center justify-center gap-1 rounded-lg py-2 font-semibold ${
-                headlightsOn ? 'bg-amber-400 text-black' : 'bg-white/6 text-zinc-300 hover:bg-white/12'
+              className={`flex items-center justify-center gap-1 py-2 text-xs cursor-pointer ${
+                headlightsOn ? 'bg-white text-zinc-950' : 'bg-white/7 text-zinc-300 hover:bg-white/14'
               }`}
             >
               <Lightbulb className="h-3.5 w-3.5" />
@@ -674,8 +692,8 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
             <button
               type="button"
               onClick={toggleHighBeam}
-              className={`rounded-lg py-2 font-semibold ${
-                highBeamOn ? 'bg-sky-400 text-black' : 'bg-white/6 text-zinc-300 hover:bg-white/12'
+              className={`py-2 text-xs cursor-pointer ${
+                highBeamOn ? 'bg-[#38bdf8] text-zinc-950' : 'bg-white/7 text-zinc-300 hover:bg-white/14'
               }`}
             >
               High Beam
@@ -683,8 +701,8 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
             <button
               type="button"
               onClick={cycleWiperMode}
-              className={`rounded-lg py-2 font-semibold ${
-                wiperMode > 0 ? 'bg-sky-500/25 text-sky-200' : 'bg-white/6 text-zinc-300 hover:bg-white/12'
+              className={`py-2 text-xs cursor-pointer ${
+                wiperMode > 0 ? 'bg-[#38bdf8]/25 text-[#38bdf8]' : 'bg-white/7 text-zinc-300 hover:bg-white/14'
               }`}
             >
               Wipers: {wiperMode === 0 ? 'OFF' : `SPD ${wiperMode}`}
@@ -692,8 +710,8 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
             <button
               type="button"
               onClick={() => toggleIndicator('hazard')}
-              className={`rounded-lg py-2 font-semibold ${
-                indicators === 'hazard' ? 'bg-red-500 text-white' : 'bg-white/6 text-zinc-300 hover:bg-white/12'
+              className={`py-2 text-xs cursor-pointer ${
+                indicators === 'hazard' ? 'bg-red-500 text-white' : 'bg-white/7 text-zinc-300 hover:bg-white/14'
               }`}
             >
               Hazard
@@ -701,22 +719,22 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
             <button
               type="button"
               onClick={toggleLeftWindow}
-              className="rounded-lg bg-white/6 py-2 font-semibold text-zinc-300 hover:bg-white/12"
+              className="bg-white/7 py-2 text-xs text-zinc-300 hover:bg-white/14 cursor-pointer"
             >
               L Window {leftWindowTarget ? '↓' : '↑'}
             </button>
             <button
               type="button"
               onClick={toggleRightWindow}
-              className="rounded-lg bg-white/6 py-2 font-semibold text-zinc-300 hover:bg-white/12"
+              className="bg-white/7 py-2 text-xs text-zinc-300 hover:bg-white/14 cursor-pointer"
             >
               R Window {rightWindowTarget ? '↓' : '↑'}
             </button>
             <button
               type="button"
               onClick={() => dispatchWinchCommand('toggle_attach')}
-              className={`rounded-lg py-2 font-semibold ${
-                telemetry.winch.attached ? 'bg-orange-500 text-black' : 'bg-white/6 text-zinc-300 hover:bg-white/12'
+              className={`py-2 text-xs cursor-pointer ${
+                telemetry.winch.attached ? 'bg-[#38bdf8] text-zinc-950' : 'bg-white/7 text-zinc-300 hover:bg-white/14'
               }`}
             >
               {telemetry.winch.attached ? 'Detach Winch' : 'Attach Winch'}
@@ -724,7 +742,7 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
             <button
               type="button"
               onClick={triggerRecovery}
-              className="flex items-center justify-center gap-1 rounded-lg bg-white/6 py-2 font-semibold text-zinc-300 hover:bg-white/12"
+              className="flex items-center justify-center gap-1 bg-white/7 py-2 text-xs text-zinc-300 hover:bg-white/14 cursor-pointer"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>Recover (R)</span>
@@ -732,17 +750,17 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
           </div>
 
           {/* Quick Panels */}
-          <div className="mt-3 grid grid-cols-2 gap-1.5 border-t border-white/10 pt-3">
+          <div className="mt-3 grid grid-cols-2 gap-1 border-t border-white/10 pt-3">
             <button
               type="button"
               onClick={() => {
                 setControlsDrawerOpen(false);
                 openDriverPhone('home');
               }}
-              className="flex items-center justify-center gap-1.5 rounded-lg bg-white/8 py-2 font-semibold hover:bg-orange-500 hover:text-black"
+              className="flex items-center justify-center gap-1.5 bg-white/8 py-2 text-xs hover:bg-white hover:text-zinc-950 transition-colors cursor-pointer"
             >
               <Smartphone className="h-3.5 w-3.5" />
-              <span>Driver Phone</span>
+              <span>Phone</span>
             </button>
             <button
               type="button"
@@ -750,10 +768,10 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
                 setControlsDrawerOpen(false);
                 openPanel('missions');
               }}
-              className="flex items-center justify-center gap-1.5 rounded-lg bg-white/8 py-2 font-semibold hover:bg-orange-500 hover:text-black"
+              className="flex items-center justify-center gap-1.5 bg-white/8 py-2 text-xs hover:bg-white hover:text-zinc-950 transition-colors cursor-pointer"
             >
               <Briefcase className="h-3.5 w-3.5" />
-              <span>Missions</span>
+              <span>Jobs</span>
             </button>
             <button
               type="button"
@@ -761,10 +779,10 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
                 setControlsDrawerOpen(false);
                 openPanel('kerala_map');
               }}
-              className="flex items-center justify-center gap-1.5 rounded-lg bg-white/8 py-2 font-semibold hover:bg-orange-500 hover:text-black"
+              className="flex items-center justify-center gap-1.5 bg-white/8 py-2 text-xs hover:bg-white hover:text-zinc-950 transition-colors cursor-pointer"
             >
               <MapIcon className="h-3.5 w-3.5" />
-              <span>Kerala Map</span>
+              <span>Map (K)</span>
             </button>
             <button
               type="button"
@@ -772,7 +790,7 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
                 setControlsDrawerOpen(false);
                 openPanel('multiplayer');
               }}
-              className="flex items-center justify-center gap-1.5 rounded-lg bg-emerald-500/18 py-2 font-semibold text-emerald-200 hover:bg-emerald-500 hover:text-black"
+              className="flex items-center justify-center gap-1.5 bg-[#38bdf8]/18 py-2 text-xs text-[#38bdf8] hover:bg-[#38bdf8] hover:text-zinc-950 transition-colors cursor-pointer"
             >
               <Globe className="h-3.5 w-3.5" />
               <span>Online (N)</span>
@@ -783,7 +801,7 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
                 setControlsDrawerOpen(false);
                 openPanel('service');
               }}
-              className="flex items-center justify-center gap-1.5 rounded-lg bg-white/8 py-2 font-semibold hover:bg-orange-500 hover:text-black"
+              className="flex items-center justify-center gap-1.5 bg-white/8 py-2 text-xs hover:bg-white hover:text-zinc-950 transition-colors cursor-pointer"
             >
               <Wrench className="h-3.5 w-3.5" />
               <span>Service</span>
@@ -794,7 +812,7 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
                 setControlsDrawerOpen(false);
                 openPanel('environment');
               }}
-              className="flex items-center justify-center gap-1.5 rounded-lg bg-white/8 py-2 font-semibold hover:bg-orange-500 hover:text-black"
+              className="flex items-center justify-center gap-1.5 bg-white/8 py-2 text-xs hover:bg-white hover:text-zinc-950 transition-colors cursor-pointer"
             >
               <CloudRain className="h-3.5 w-3.5" />
               <span>Weather</span>
@@ -806,25 +824,25 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
                   setControlsDrawerOpen(false);
                   onOpenGarage();
                 }}
-                className="flex items-center justify-center gap-1.5 rounded-lg bg-orange-500/20 py-2 font-bold text-orange-300 hover:bg-orange-500 hover:text-black"
+                className="col-span-2 flex items-center justify-center gap-1.5 bg-white/14 py-2 font-display text-xs font-medium tracking-[0.14em] uppercase text-white hover:bg-[#38bdf8] hover:text-zinc-950 transition-colors cursor-pointer"
               >
-                <span>3D Garage</span>
+                <span>Return to 3D Garage</span>
               </button>
             )}
           </div>
         </div>
       )}
 
-      {/* === CONTEXTUAL GAMEPLAY ALERTS (CENTER-TOP, CLEAN & NON-INTRUSIVE) === */}
+      {/* === CONTEXTUAL GTA NOTIFICATION STRIPS (CENTER-TOP) === */}
       <div className="pointer-events-none absolute inset-x-0 top-4 flex flex-col items-center gap-2 px-4">
         {nearestSignal && nearestSignal.light === 'red' && nearestSignal.distanceM < 36 && (
-          <div className="rounded-lg border border-red-500/60 bg-red-950/90 px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-red-200 shadow-lg">
-            RED SIGNAL AHEAD ({Math.round(nearestSignal.distanceM)}m) — STOP
+          <div className="border border-red-500/45 border-t-2 border-t-red-500 bg-black/84 backdrop-blur-md px-4 py-1.5 font-mono text-[11px] uppercase tracking-[0.16em] text-red-300 shadow-lg">
+            Red Signal Ahead ({Math.round(nearestSignal.distanceM)}m) — Stop
           </div>
         )}
 
         {recentTrafficFine && (
-          <div className="rounded-lg border border-red-500/60 bg-red-950/95 px-4 py-2 text-xs font-semibold text-red-100 shadow-xl">
+          <div className="border border-red-500/45 border-t-2 border-t-red-500 bg-black/88 backdrop-blur-md px-4 py-2 text-xs text-red-200 shadow-xl">
             Traffic Fine · {recentTrafficFine.intersectionName} · −₹{recentTrafficFine.amountInr}
           </div>
         )}
@@ -833,11 +851,11 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
           <button
             type="button"
             onClick={() => openDriverPhone('qr_scanner')}
-            className="pointer-events-auto flex items-center gap-2 rounded-xl border border-orange-500/60 bg-[#14171d]/95 px-4 py-2 text-xs font-bold text-white shadow-xl hover:bg-orange-500 hover:text-black"
+            className="pointer-events-auto flex items-center gap-2 border border-white/15 border-t-2 border-t-[#38bdf8] bg-black/86 backdrop-blur-md px-4 py-2 text-xs text-white shadow-xl hover:bg-white hover:text-zinc-950 transition-colors cursor-pointer"
           >
-            <Smartphone className="h-4 w-4" />
+            <Smartphone className="h-4 w-4 text-[#38bdf8]" />
             <span>
-              {nearbyToll.plazaName} · Toll ₹{nearbyToll.feeInr} — Open Phone QR Scanner (Enter)
+              {nearbyToll.plazaName} · Toll ₹{nearbyToll.feeInr} — Open Phone QR (Enter)
             </span>
           </button>
         )}
@@ -846,13 +864,13 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
           <button
             type="button"
             onClick={() => openPanel('service')}
-            className="pointer-events-auto flex items-center gap-2 rounded-xl border border-emerald-500/50 bg-[#121916]/95 px-4 py-2 text-xs font-bold text-emerald-200 shadow-xl hover:bg-emerald-500 hover:text-black"
+            className="pointer-events-auto flex items-center gap-2 border border-emerald-400/40 border-t-2 border-t-emerald-400 bg-black/86 backdrop-blur-md px-4 py-2 text-xs text-emerald-200 shadow-xl hover:bg-emerald-400 hover:text-zinc-950 transition-colors cursor-pointer"
           >
             <Fuel className="h-4 w-4" />
             <span>
               {serviceZoneHint === 'fuel'
-                ? 'Malabar Fuel Station — Tap or Press Enter to Refuel'
-                : 'Ghats 4x4 Service Bay — Tap or Press Enter to Repair'}
+                ? 'Malabar Fuel Station — Press Enter to Refuel'
+                : 'Ghats 4x4 Service Bay — Press Enter to Repair'}
             </span>
           </button>
         )}
@@ -861,18 +879,18 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
           <button
             type="button"
             onClick={() => purchaseOneClickService(oneClickQuote, true)}
-            className="pointer-events-auto flex items-center gap-2 rounded-xl border border-amber-500/70 bg-amber-950/95 px-4 py-2 text-xs font-bold text-amber-100 shadow-xl hover:bg-amber-500 hover:text-black"
+            className="pointer-events-auto flex items-center gap-2 border border-amber-400/50 border-t-2 border-t-amber-400 bg-black/88 backdrop-blur-md px-4 py-2 text-xs text-amber-200 shadow-xl hover:bg-amber-400 hover:text-zinc-950 transition-colors cursor-pointer"
           >
             <AlertTriangle className="h-4 w-4" />
             <span>
-              Vehicle Damaged / Empty — 1-Click Full Service & Fuel (₹{oneClickQuote.toLocaleString('en-IN')})
+              Vehicle Damaged / Empty — Quick Repair & Fuel (₹{oneClickQuote.toLocaleString('en-IN')})
             </span>
           </button>
         )}
 
         {recentDiscovery && (
-          <div className="rounded-xl border border-orange-500/40 bg-[#12151b]/95 px-4 py-2 text-center shadow-xl">
-            <div className="text-xs font-bold uppercase tracking-wider text-orange-400">
+          <div className="border border-white/15 border-t-2 border-t-[#38bdf8] bg-black/86 backdrop-blur-md px-4 py-2 text-center shadow-xl">
+            <div className="font-display text-sm font-medium uppercase tracking-[0.14em] text-[#38bdf8]">
               {recentDiscovery.name}
             </div>
             <div className="text-[11px] text-zinc-300">{recentDiscovery.description}</div>
@@ -880,26 +898,28 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
         )}
 
         {recentMissionNotice && (
-          <div className="rounded-xl border border-white/15 bg-[#12151b]/95 px-4 py-2 text-center shadow-xl">
-            <div className="text-xs font-bold text-white">{recentMissionNotice.title}</div>
+          <div className="border border-white/15 border-t-2 border-t-[#f5c542] bg-black/86 backdrop-blur-md px-4 py-2 text-center shadow-xl">
+            <div className="font-display text-sm font-medium uppercase tracking-wider text-white">
+              {recentMissionNotice.title}
+            </div>
             <div className="text-[11px] text-zinc-400">{recentMissionNotice.detail}</div>
           </div>
         )}
       </div>
 
-      {/* === MISSION COMPLETION EARNINGS MODAL === */}
+      {/* === GTA MISSION PASSED / EARNINGS SUMMARY === */}
       {recentEarningsSummary && (
-        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-white/14 bg-[#12151a] p-6 text-zinc-100 shadow-2xl">
-            <div className="text-xs font-bold uppercase tracking-widest text-orange-400">
-              Delivery Complete
+        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md border border-white/15 border-t-2 border-t-[#f5c542] bg-[#0a0d14]/96 p-6 text-zinc-100 shadow-2xl">
+            <div className="font-display text-xs font-medium uppercase tracking-[0.26em] text-[#f5c542]">
+              Job Passed
             </div>
-            <div className="mt-1 font-display text-xl font-bold text-white">
+            <div className="mt-1 font-display text-3xl font-medium tracking-wide uppercase text-white">
               {recentEarningsSummary.missionTitle}
             </div>
-            <div className="mt-4 space-y-1.5 font-mono text-xs text-zinc-300">
+            <div className="mt-4 space-y-2 font-mono text-xs text-zinc-300 tabular-nums">
               <div className="flex justify-between">
-                <span>Base Contract</span>
+                <span>Base Payout</span>
                 <span>₹{recentEarningsSummary.baseRewardInr.toLocaleString('en-IN')}</span>
               </div>
               <div className="flex justify-between">
@@ -913,15 +933,15 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
                   {recentEarningsSummary.cargoConditionBonusInr.toLocaleString('en-IN')}
                 </span>
               </div>
-              <div className="flex justify-between border-t border-white/10 pt-2 text-sm font-bold text-emerald-400">
-                <span>Net Earnings</span>
+              <div className="flex justify-between border-t border-white/10 pt-2.5 font-display text-xl font-medium text-emerald-400">
+                <span className="uppercase tracking-wider">Total Earned</span>
                 <span>₹{recentEarningsSummary.finalNetEarningsInr.toLocaleString('en-IN')}</span>
               </div>
             </div>
             <button
               type="button"
               onClick={dismissEarningsSummary}
-              className="mt-5 w-full rounded-xl bg-orange-500 py-2.5 text-xs font-bold uppercase tracking-wider text-black hover:bg-orange-400"
+              className="mt-5 w-full bg-white hover:bg-[#38bdf8] py-2.5 font-display text-sm font-medium uppercase tracking-[0.16em] text-zinc-950 transition-colors cursor-pointer"
             >
               Continue Driving
             </button>
@@ -929,28 +949,26 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
         </div>
       )}
 
-      {/* === BOTTOM-RIGHT: SLEEK MINIMAL SPEEDOMETER, RPM, GEAR & FUEL === */}
+      {/* === BOTTOM-RIGHT: SLEEK GTA DIGITAL SPEEDOMETER, RPM & GEAR === */}
       <div className="pointer-events-none absolute bottom-4 right-4 flex items-end gap-3">
-        <div className="w-56 rounded-2xl border border-white/14 bg-[#0f1217]/92 px-4 py-3 text-white shadow-2xl">
+        <div className="w-48 border border-white/12 border-t-2 border-t-[#38bdf8] bg-black/74 backdrop-blur-md px-3.5 py-2.5 text-white shadow-2xl">
           <div className="flex items-baseline justify-between">
-            <div className="flex items-baseline gap-1.5">
-              <span className="font-mono text-4xl font-bold leading-none tracking-tight text-white">
+            <div className="flex items-baseline gap-1.5 tabular-nums">
+              <span className="font-display text-5xl font-normal leading-none tracking-tight text-white">
                 {Math.round(telemetry.speedKmh)}
               </span>
-              <span className="font-mono text-[10px] font-semibold uppercase tracking-widest text-zinc-400">
+              <span className="font-mono text-[9.5px] uppercase tracking-[0.18em] text-zinc-400">
                 KM/H
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
-              <span className="font-mono text-[11px] font-semibold text-zinc-400">
-                {drivetrain}
-              </span>
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono text-[10px] text-zinc-400">{drivetrain}</span>
               <span
-                className={`flex h-8 w-8 items-center justify-center rounded-lg font-mono text-base font-bold ${
+                className={`flex h-7 w-7 items-center justify-center font-display text-lg font-medium ${
                   telemetry.gear === -1
-                    ? 'bg-orange-500 text-black'
-                    : 'bg-white/10 text-orange-400'
+                    ? 'bg-red-500 text-white'
+                    : 'bg-white/12 text-[#38bdf8]'
                 }`}
               >
                 {gearLabel}
@@ -958,32 +976,25 @@ export function GameHUD({ onOpenGarage }: GameHUDProps) {
             </div>
           </div>
 
-          {/* RPM Bar */}
-          <div className="mt-2.5">
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-              <div
-                className={`h-full transition-[width] duration-75 ${
-                  rpmRatio > 0.85 ? 'bg-red-500' : 'bg-orange-500'
-                }`}
-                style={{ width: `${Math.round(rpmRatio * 100)}%` }}
-              />
-            </div>
+          {/* Ultra-Slim RPM Hairline */}
+          <div className="mt-2 h-[3px] w-full bg-white/12 overflow-hidden">
+            <div
+              className={`h-full transition-[width] duration-75 ${
+                rpmRatio > 0.85 ? 'bg-red-500' : 'bg-[#38bdf8]'
+              }`}
+              style={{ width: `${Math.round(rpmRatio * 100)}%` }}
+            />
           </div>
 
-          {/* Fuel Bar */}
-          <div className="mt-2.5 flex items-center gap-2">
-            <Fuel
-              className={`h-3.5 w-3.5 shrink-0 ${
-                fuelPct < 18 ? 'text-red-400' : 'text-zinc-400'
-              }`}
-            />
-            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/10">
-              <div
-                className={`h-full ${fuelPct < 18 ? 'bg-red-500' : 'bg-emerald-400'}`}
-                style={{ width: `${Math.round(fuelPct)}%` }}
-              />
-            </div>
-            <span className="font-mono text-[10px] text-zinc-400">{Math.round(fuelPct)}%</span>
+          {/* Compact Fuel Readout */}
+          <div className="mt-2 flex items-center justify-between font-mono text-[9.5px] text-zinc-400 tabular-nums">
+            <span className="flex items-center gap-1">
+              <Fuel className={`h-3 w-3 ${fuelPct < 18 ? 'text-red-400' : 'text-[#38bdf8]'}`} />
+              <span>FUEL {Math.round(fuelPct)}%</span>
+            </span>
+            <span className={overallHealth < 35 ? 'text-red-400' : 'text-emerald-400'}>
+              HP {overallHealth}%
+            </span>
           </div>
         </div>
       </div>

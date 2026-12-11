@@ -197,20 +197,20 @@ function IndustrialGarageBay({
             clearcoatRoughness={0.22}
           />
         </mesh>
-        {/* Subtle controlled orange perimeter accent ring */}
+        {/* Sleek GTA Online ice-blue perimeter turntable ring */}
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.018, 0]}>
-          <ringGeometry args={[turntableRadius - 0.045, turntableRadius + 0.01, 56]} />
+          <ringGeometry args={[turntableRadius - 0.04, turntableRadius + 0.008, 64]} />
           <meshStandardMaterial
-            color="#f97316"
-            emissive="#f97316"
-            emissiveIntensity={0.52}
-            roughness={0.35}
-            metalness={0.6}
+            color="#38bdf8"
+            emissive="#38bdf8"
+            emissiveIntensity={0.68}
+            roughness={0.28}
+            metalness={0.65}
           />
         </mesh>
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.017, 0]}>
           <ringGeometry args={[turntableRadius * 0.62, turntableRadius * 0.635, 48]} />
-          <meshStandardMaterial color="#2a313d" roughness={0.5} metalness={0.6} />
+          <meshStandardMaterial color="#1e293b" roughness={0.45} metalness={0.65} />
         </mesh>
       </group>
 
@@ -236,30 +236,30 @@ function IndustrialGarageBay({
         <meshStandardMaterial color="#0c0f14" roughness={0.88} metalness={0.2} />
       </mesh>
 
-      {/* Warm Atmospheric Horizon Backdrop Behind Roll-Up Shutter Door */}
+      {/* Midnight Atmosphere Backdrop Behind Roll-Up Shutter Door */}
       <mesh position={[0, 2.75, -11.4]}>
         <planeGeometry args={[7.6, 5.8]} />
-        <meshBasicMaterial color="#1f1610" />
+        <meshBasicMaterial color="#0c131d" />
       </mesh>
 
       {/* Animated Industrial Roll-Up Garage Shutter Bay on Back Wall */}
       <group ref={shutterRef} position={[0, 2.75, -10.22]}>
         <mesh>
           <boxGeometry args={[6.8, 5.5, 0.16]} />
-          <meshStandardMaterial color="#141820" roughness={0.72} metalness={0.42} />
+          <meshStandardMaterial color="#121720" roughness={0.68} metalness={0.48} />
         </mesh>
         {[-2.1, -1.4, -0.7, 0, 0.7, 1.4, 2.1].map((y) => (
           <mesh key={y} position={[0, y, 0.09]}>
             <boxGeometry args={[6.6, 0.04, 0.04]} />
-            <meshStandardMaterial color="#0a0c10" roughness={0.6} metalness={0.5} />
+            <meshStandardMaterial color="#090c11" roughness={0.55} metalness={0.55} />
           </mesh>
         ))}
       </group>
 
       {/* Header bar above garage bay */}
       <mesh position={[0, 5.7, -10.14]}>
-        <boxGeometry args={[7.1, 0.16, 0.14]} />
-        <meshStandardMaterial color="#ca8a04" roughness={0.48} metalness={0.32} />
+        <boxGeometry args={[7.1, 0.14, 0.14]} />
+        <meshStandardMaterial color="#1e293b" roughness={0.42} metalness={0.62} />
       </mesh>
 
       {/* Structural Steel H-Beam Columns & Overhead Roof Trusses */}
@@ -267,11 +267,11 @@ function IndustrialGarageBay({
         <group key={idx} position={[px, 4.2, pz]}>
           <mesh castShadow>
             <boxGeometry args={[0.36, 8.4, 0.36]} />
-            <meshStandardMaterial color="#1b2029" roughness={0.52} metalness={0.76} />
+            <meshStandardMaterial color="#151b24" roughness={0.48} metalness={0.78} />
           </mesh>
           <mesh position={[0, -3.75, 0]}>
             <boxGeometry args={[0.42, 0.9, 0.42]} />
-            <meshStandardMaterial color="#9a3412" roughness={0.55} metalness={0.25} />
+            <meshStandardMaterial color="#1e293b" roughness={0.48} metalness={0.52} />
           </mesh>
         </group>
       ))}
@@ -279,7 +279,7 @@ function IndustrialGarageBay({
       {[-7.5, 0, 7.5].map((rz) => (
         <mesh key={rz} position={[0, 7.4, rz]}>
           <boxGeometry args={[17.6, 0.28, 0.28]} />
-          <meshStandardMaterial color="#161b23" roughness={0.5} metalness={0.78} />
+          <meshStandardMaterial color="#141a22" roughness={0.48} metalness={0.78} />
         </mesh>
       ))}
 
@@ -288,28 +288,28 @@ function IndustrialGarageBay({
         <group key={lx} position={[lx, 6.2, -0.2]}>
           <mesh>
             <boxGeometry args={[0.42, 0.12, 6.4]} />
-            <meshStandardMaterial color="#111419" roughness={0.5} metalness={0.7} />
+            <meshStandardMaterial color="#0f131a" roughness={0.5} metalness={0.7} />
           </mesh>
           <mesh position={[0, -0.065, 0]}>
             <boxGeometry args={[0.34, 0.03, 6.2]} />
             <meshStandardMaterial
-              color="#fffaf0"
-              emissive="#fff4df"
+              color="#f8fafc"
+              emissive="#e0f2fe"
               emissiveIntensity={2.8}
-              roughness={0.2}
+              roughness={0.18}
             />
           </mesh>
         </group>
       ))}
 
-      {/* Warm Back-Wall Accent Light Tube */}
+      {/* GTA Executive Garage Back-Wall Accent Light Tube */}
       <mesh position={[0, 5.95, -9.95]}>
-        <boxGeometry args={[6.4, 0.07, 0.07]} />
+        <boxGeometry args={[6.4, 0.06, 0.06]} />
         <meshStandardMaterial
-          color="#fed7aa"
-          emissive="#f97316"
-          emissiveIntensity={1.6}
-          roughness={0.3}
+          color="#e0f2fe"
+          emissive="#38bdf8"
+          emissiveIntensity={1.9}
+          roughness={0.25}
         />
       </mesh>
 
@@ -714,14 +714,14 @@ export function GarageShowroom3D({
 
   if (contextLost) {
     return (
-      <div className="fixed inset-0 flex flex-col items-center justify-center bg-[#0b0d10] text-zinc-200 p-6">
-        <p className="font-display text-lg font-bold tracking-wider text-white">
-          3D GARAGE VIEWPORT INTERRUPTED
+      <div className="fixed inset-0 flex flex-col items-center justify-center bg-[#07090d] text-zinc-200 p-6">
+        <p className="font-display text-lg font-medium tracking-wider uppercase text-white">
+          3D Garage Viewport Interrupted
         </p>
         <button
           type="button"
           onClick={() => setContextLost(false)}
-          className="mt-4 px-5 py-2.5 bg-[#f97316] hover:bg-[#fb923c] text-zinc-950 font-display text-xs font-bold tracking-wider uppercase"
+          className="mt-4 px-5 py-2.5 bg-white hover:bg-[#38bdf8] text-zinc-950 font-display text-xs font-medium tracking-[0.14em] uppercase transition-colors"
         >
           Restore Showroom
         </button>
@@ -801,13 +801,13 @@ export function GarageShowroom3D({
 
         <directionalLight position={[-6.5, 4.2, 3.5]} intensity={1.15} color="#cbd5e1" />
 
-        {/* Subtle warm orange rim backlight for crisp metallic silhouette separation */}
+        {/* Crisp GTA Online cool ice-blue rim backlight for metallic silhouette separation */}
         <pointLight
           position={[0.5, 3.6, 6.2]}
           intensity={22}
           distance={16}
           decay={2}
-          color="#fb923c"
+          color="#38bdf8"
         />
 
         <pointLight

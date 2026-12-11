@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronRight, Play, Settings } from 'lucide-react';
+import { ChevronRight, Globe, Play, Settings } from 'lucide-react';
 import { GarageShowroom3D } from './GarageShowroom3D';
 import { getVehicleConfigById } from '../physics/vehicleConfig';
 import { loadPlayerState } from '../storage/indexedDb';
@@ -8,23 +8,25 @@ import { soundEngine } from '../audio/soundEngine';
 
 interface CinematicOpeningScreenProps {
   onEnterGarage: () => void;
+  onOpenOnline?: () => void;
   onContinueGame: () => void;
   onOpenSettings: () => void;
 }
 
 /**
- * AAA Full-Screen Cinematic Opening Scene for MUDLANDS.
- * Displays the player's 3D vehicle in the dark industrial garage with subtle orbital
- * camera drift and minimal edge-anchored title controls (START GAME, CONTINUE, SETTINGS).
- * Transitions into the 3D garage with an animated industrial shutter door lift & audio cue.
+ * Full-Screen GTA-Style Cinematic Opening Scene for MUDLANDS.
+ * Displays the player's 3D vehicle inside the dark showroom with subtle orbital drift,
+ * slender condensed typography, and translucent rectangular menu strips.
  */
 export function CinematicOpeningScreen({
   onEnterGarage,
+  onOpenOnline,
   onContinueGame,
   onOpenSettings,
 }: CinematicOpeningScreenProps) {
   const activeVehicleId = useGameStore((s) => s.activeVehicleId);
   const customization = useGameStore((s) => s.customization);
+  const moneyInr = useGameStore((s) => s.moneyInr);
   const hydrateFromStorage = useGameStore((s) => s.hydrateFromStorage);
 
   const [hasSavedProgress, setHasSavedProgress] = useState(false);
@@ -84,6 +86,15 @@ export function CinematicOpeningScreen({
     }, 620);
   };
 
+  const handleOpenOnline = () => {
+    soundEngine.playUiClick();
+    if (onOpenOnline) {
+      onOpenOnline();
+    } else {
+      onEnterGarage();
+    }
+  };
+
   const handleContinue = () => {
     soundEngine.playEngineStart();
     onContinueGame();
@@ -95,8 +106,8 @@ export function CinematicOpeningScreen({
   };
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#090b0f] text-zinc-100 select-none">
-      {/* Unobstructed Full-Screen 3D Vehicle in Atmospheric Industrial Garage */}
+    <div className="relative w-full h-full overflow-hidden bg-[#07090d] text-zinc-100 select-none">
+      {/* Unobstructed Full-Screen 3D Vehicle in Executive Showroom */}
       <GarageShowroom3D
         vehicleCfg={vehicleCfg}
         customization={customization}
@@ -109,51 +120,75 @@ export function CinematicOpeningScreen({
         framingOffsetX={0.22}
       />
 
-      {/* Subtle Edge Scrims — Keeps Center 3D Vehicle 100% Clear & Crisp */}
+      {/* Cinematic Edge Vignette — Keeps Center 3D Vehicle Completely Clear */}
       <div
         className="pointer-events-none fixed inset-0 z-10"
         style={{
           background:
-            'linear-gradient(90deg, rgba(9,11,15,0.84) 0%, rgba(9,11,15,0.34) 30%, rgba(9,11,15,0.0) 58%), linear-gradient(180deg, rgba(9,11,15,0.55) 0%, rgba(9,11,15,0.0) 24%, rgba(9,11,15,0.0) 72%, rgba(9,11,15,0.82) 100%)',
+            'linear-gradient(90deg, rgba(7,9,13,0.86) 0%, rgba(7,9,13,0.38) 32%, rgba(7,9,13,0.0) 60%), linear-gradient(180deg, rgba(7,9,13,0.52) 0%, rgba(7,9,13,0.0) 24%, rgba(7,9,13,0.0) 70%, rgba(7,9,13,0.84) 100%)',
         }}
       />
 
-      {/* Foreground Title & Minimal Opening Controls */}
+      {/* Foreground Title & GTA-Style Rectangular Menu Strip */}
       <div
         className={`relative z-20 flex flex-col justify-between w-full h-full px-7 py-8 sm:px-14 sm:py-12 transition-opacity duration-500 ${
           enteringGarage ? 'opacity-0' : 'opacity-100'
         }`}
       >
-        {/* Top-Left Brand Signature */}
-        <header className="max-w-md">
-          <div className="flex items-center gap-3">
-            <span className="inline-block w-8 h-[3px] bg-[#f97316]" />
-            <span className="font-mono text-[11px] tracking-[0.32em] uppercase text-zinc-400">
-              Kerala Open-World Driving Simulator
-            </span>
-          </div>
-          <h1 className="mt-3 font-display text-5xl sm:text-7xl font-black tracking-[0.06em] uppercase text-white leading-none">
-            MUD<span className="text-[#f97316]">LANDS</span>
-          </h1>
-          <p className="mt-3 text-xs sm:text-sm text-zinc-400 tracking-wide">
-            14 Real Kerala Districts · Off-Road Physics · 25 Custom Vehicles
-          </p>
-        </header>
+        {/* Top Row: Sleek Wordmark Left, Classic GTA Cash Green Right */}
+        <div className="flex items-start justify-between gap-4">
+          <header className="max-w-md">
+            <div className="flex items-center gap-3">
+              <span className="inline-block w-7 h-[2px] bg-[#38bdf8]" />
+              <span className="font-mono text-[10px] tracking-[0.28em] uppercase text-zinc-400">
+                Kerala Open-World Driving
+              </span>
+            </div>
+            <h1 className="mt-2.5 font-display text-6xl sm:text-7xl font-medium tracking-[0.12em] uppercase text-white leading-none gta-hud-shadow">
+              MUD<span className="text-[#38bdf8]">LANDS</span>
+            </h1>
+            <p className="mt-2.5 text-xs text-zinc-400 tracking-wide">
+              14 Real Kerala Districts · Online Convoys · 25 Custom Vehicles
+            </p>
+          </header>
 
-        {/* Bottom-Left Clean AAA Game Start Menu */}
+          <div className="hidden sm:block text-right gta-hud-shadow">
+            <div className="font-mono text-[10px] tracking-[0.22em] uppercase text-zinc-400">
+              Bank Account
+            </div>
+            <div className="mt-0.5 font-display text-2xl font-medium tracking-wider text-emerald-400 tabular-nums">
+              ₹{Math.max(0, Math.round(moneyInr)).toLocaleString('en-IN')}
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom-Left Sleek GTA V Translucent Menu List */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6">
-          <nav className="flex flex-col gap-3 w-full max-w-[280px]" aria-label="Opening menu">
+          <nav className="flex flex-col gap-1.5 w-full max-w-[290px]" aria-label="Opening menu">
             <button
               type="button"
               onClick={handleStartGame}
               onMouseEnter={() => soundEngine.playUiHover()}
-              className="group flex items-center justify-between px-6 py-4 bg-[#f97316] hover:bg-[#fb923c] text-zinc-950 font-display text-base font-extrabold tracking-[0.16em] uppercase transition-colors cursor-pointer"
+              className="group flex items-center justify-between px-5 py-3.5 bg-white hover:bg-[#38bdf8] text-zinc-950 font-display text-lg font-medium tracking-[0.14em] uppercase transition-colors cursor-pointer"
             >
               <span className="flex items-center gap-2.5">
                 <Play className="w-4 h-4 fill-current" />
-                Start Game
+                Enter Garage
               </span>
-              <ChevronRight className="w-5 h-5 transition-transform group-hover:translate-x-1" />
+              <ChevronRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenOnline}
+              onMouseEnter={() => soundEngine.playUiHover()}
+              className="group flex items-center justify-between px-5 py-3 bg-black/72 hover:bg-white backdrop-blur-md border border-white/12 hover:border-white text-zinc-100 hover:text-zinc-950 font-display text-base font-medium tracking-[0.14em] uppercase transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-2.5">
+                <Globe className="w-4 h-4 text-[#38bdf8] group-hover:text-zinc-950" />
+                Online Convoys
+              </span>
+              <ChevronRight className="w-4 h-4 text-zinc-400 group-hover:text-zinc-950 transition-transform group-hover:translate-x-1" />
             </button>
 
             {hasSavedProgress && (
@@ -161,10 +196,10 @@ export function CinematicOpeningScreen({
                 type="button"
                 onClick={handleContinue}
                 onMouseEnter={() => soundEngine.playUiHover()}
-                className="group flex items-center justify-between px-6 py-3.5 bg-[#12161d] hover:bg-[#1a202b] border border-zinc-700/80 hover:border-zinc-500 text-zinc-100 font-display text-sm font-bold tracking-[0.14em] uppercase transition-colors cursor-pointer"
+                className="group flex items-center justify-between px-5 py-3 bg-black/72 hover:bg-white backdrop-blur-md border border-white/12 hover:border-white text-zinc-200 hover:text-zinc-950 font-display text-base font-medium tracking-[0.14em] uppercase transition-colors cursor-pointer"
               >
                 <span>Continue Drive</span>
-                <ChevronRight className="w-4 h-4 text-zinc-400 transition-transform group-hover:translate-x-1 group-hover:text-white" />
+                <ChevronRight className="w-4 h-4 text-zinc-400 group-hover:text-zinc-950 transition-transform group-hover:translate-x-1" />
               </button>
             )}
 
@@ -172,19 +207,19 @@ export function CinematicOpeningScreen({
               type="button"
               onClick={handleSettings}
               onMouseEnter={() => soundEngine.playUiHover()}
-              className="flex items-center gap-2.5 px-6 py-3 bg-[#0e1117]/90 hover:bg-[#181d27] border border-zinc-800/90 text-zinc-300 hover:text-white font-display text-xs font-bold tracking-[0.16em] uppercase transition-colors cursor-pointer"
+              className="group flex items-center gap-2.5 px-5 py-2.5 bg-black/62 hover:bg-white/12 backdrop-blur-md border border-white/10 text-zinc-300 hover:text-white font-display text-sm font-medium tracking-[0.16em] uppercase transition-colors cursor-pointer"
             >
-              <Settings className="w-4 h-4 text-zinc-400" />
+              <Settings className="w-3.5 h-3.5 text-zinc-400 group-hover:text-[#38bdf8]" />
               Settings
             </button>
           </nav>
 
-          {/* Subtle Bottom-Right Active Rig Caption */}
-          <div className="hidden sm:block text-right">
-            <div className="font-mono text-[10px] tracking-[0.24em] uppercase text-zinc-500">
-              Garage Bay 01
+          {/* Subtle Bottom-Right Active Vehicle Caption */}
+          <div className="hidden sm:block text-right gta-hud-shadow">
+            <div className="font-mono text-[10px] tracking-[0.24em] uppercase text-zinc-400">
+              Showroom Bay 01
             </div>
-            <div className="mt-1 font-display text-lg font-bold tracking-wider uppercase text-zinc-200">
+            <div className="mt-0.5 font-display text-xl font-medium tracking-[0.08em] uppercase text-white">
               {vehicleCfg.name}
             </div>
           </div>

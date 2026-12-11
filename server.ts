@@ -29,18 +29,42 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-// Ephemeral HMAC key fallback if SESSION_SECRET is unset (never hardcoded)
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
-const SESSION_TTL_MS = 1000 * 60 * 60 * 8; // 8 hours
-
 // Path-confined local store directory
 const DATA_DIR = path.resolve(__dirname, '.mudlands-data');
 const STORE_PATH = path.resolve(DATA_DIR, 'store.json');
 const AD_UPLOADS_DIR = path.resolve(DATA_DIR, 'ad-uploads');
+const SESSION_KEY_PATH = path.resolve(DATA_DIR, 'session-secret.key');
 const KERALA_GEO_DIR = path.resolve(__dirname, 'src', 'world', 'kerala', 'data');
-if (!STORE_PATH.startsWith(DATA_DIR + path.sep) || !AD_UPLOADS_DIR.startsWith(DATA_DIR + path.sep)) {
+if (
+  !STORE_PATH.startsWith(DATA_DIR + path.sep) ||
+  !AD_UPLOADS_DIR.startsWith(DATA_DIR + path.sep) ||
+  !SESSION_KEY_PATH.startsWith(DATA_DIR + path.sep)
+) {
   throw new Error('Invalid store path configuration.');
 }
+
+// Persistent local fallback secret when SESSION_SECRET env var is unset (never hardcoded)
+function resolveSessionSecret(): string {
+  const fromEnv = process.env.SESSION_SECRET?.trim();
+  if (fromEnv && fromEnv.length >= 16) return fromEnv;
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (fs.existsSync(SESSION_KEY_PATH)) {
+      const existing = fs.readFileSync(SESSION_KEY_PATH, 'utf8').trim();
+      if (existing.length >= 32) return existing;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(SESSION_KEY_PATH, generated, { encoding: 'utf8', mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+const SESSION_SECRET = resolveSessionSecret();
+const SESSION_TTL_MS = 1000 * 60 * 60 * 8; // 8 hours
 
 interface KeralaMapAdminConfig {
   showCustomMud01Hub: boolean;
@@ -548,6 +572,7 @@ function resolveSafeAdUploadPath(filename: string): string | null {
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(express.json({ limit: '256kb' }));
 
@@ -1666,6 +1691,32 @@ async function startServer() {
     }),
     (_req, res) => {
       res.status(404).json({ error: '3D model asset not found.' });
+    }
+  );
+
+  // -------- API JSON 404 & ERROR FALLBACK (NEVER RETURN HTML FOR /api/*) --------
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  app.use(
+    '/api',
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction
+    ) => {
+      const status =
+        typeof (err as { status?: unknown })?.status === 'number'
+          ? (err as { status: number }).status
+          : 500;
+      const isSyntaxErr = err instanceof SyntaxError && status === 400;
+      res.status(status >= 400 && status < 600 ? status : 500).json({
+        error: isSyntaxErr
+          ? 'Invalid JSON request payload.'
+          : 'Server encountered an error processing the request. Please try again.',
+      });
     }
   );
 

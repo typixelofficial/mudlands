@@ -101,24 +101,24 @@ export function MultiplayerOverlayHUD() {
         {invitations.slice(0, 1).map((inv) => (
           <div
             key={inv.id}
-            className="pointer-events-auto w-full px-3.5 py-2 rounded-lg bg-zinc-950/92 border border-orange-500/60 shadow-xl flex items-center justify-between gap-2 text-xs"
+            className="pointer-events-auto w-full px-3.5 py-2 bg-black/88 backdrop-blur-md border border-white/15 border-t-2 border-t-[#38bdf8] shadow-xl flex items-center justify-between gap-2 text-xs"
           >
             <div className="text-zinc-100 truncate">
-              <span className="font-bold text-orange-300">{inv.fromDisplayName}</span> invited you to{' '}
+              <span className="text-[#38bdf8]">{inv.fromDisplayName}</span> invited you to{' '}
               {inv.convoyName ? `"${inv.convoyName}"` : inv.roomName}
             </div>
             <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={() => multiplayerClient.respondInvite(inv.id, true)}
-                className="px-2.5 py-1 rounded bg-emerald-500 text-zinc-950 font-bold text-[11px]"
+                className="px-2.5 py-1 bg-white hover:bg-[#38bdf8] text-zinc-950 font-display text-xs font-medium uppercase tracking-wider cursor-pointer"
               >
                 Join
               </button>
               <button
                 type="button"
                 onClick={() => multiplayerClient.respondInvite(inv.id, false)}
-                className="p-1 rounded bg-zinc-800 text-zinc-400 hover:text-white"
+                className="p-1 bg-white/10 text-zinc-400 hover:text-white cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -129,7 +129,7 @@ export function MultiplayerOverlayHUD() {
         {systemNotices.slice(0, 2).map((n) => (
           <div
             key={n.id}
-            className="px-3 py-1.5 rounded-md bg-zinc-950/85 border border-zinc-700/70 text-xs text-zinc-100 shadow-lg backdrop-blur-sm text-center"
+            className="px-3.5 py-1.5 bg-black/84 border border-white/12 border-t-2 border-t-[#38bdf8] text-xs text-zinc-100 shadow-lg backdrop-blur-md text-center"
           >
             {n.text}
           </div>
@@ -138,33 +138,35 @@ export function MultiplayerOverlayHUD() {
 
       {/* Nearby Teammate Cooperative Recovery Assist Prompt */}
       {nearbyRecoveryTarget && !hudCollapsed && (
-        <div className="pointer-events-auto absolute bottom-24 left-1/2 -translate-x-1/2 px-4 py-2 rounded-lg bg-cyan-950/90 border border-cyan-400/60 shadow-xl flex items-center gap-3">
-          <Wrench className="w-4 h-4 text-cyan-300" />
-          <div className="text-xs text-cyan-100">
-            <span className="font-bold">{nearbyRecoveryTarget.displayName}</span> needs recovery (
+        <div className="pointer-events-auto absolute bottom-24 left-1/2 -translate-x-1/2 px-4 py-2 bg-black/88 backdrop-blur-md border border-white/15 border-t-2 border-t-[#38bdf8] shadow-xl flex items-center gap-3">
+          <Wrench className="w-4 h-4 text-[#38bdf8]" />
+          <div className="text-xs text-zinc-100">
+            <span className="text-white">{nearbyRecoveryTarget.displayName}</span> needs recovery (
             {nearbyRecoveryTarget.distM}m · {nearbyRecoveryTarget.damagePct}% dmg)
           </div>
           <button
             type="button"
             onClick={() => multiplayerClient.sendRecoveryAssist(nearbyRecoveryTarget.playerId)}
-            className="px-3 py-1 rounded bg-cyan-400 hover:bg-cyan-300 text-zinc-950 font-bold text-xs"
+            className="px-3 py-1 bg-white hover:bg-[#38bdf8] text-zinc-950 font-display text-xs font-medium uppercase tracking-wider cursor-pointer"
           >
             Recover (+₹450)
           </button>
         </div>
       )}
 
-      {/* Compact Convoy HUD (Left Side below Minimap) */}
+      {/* Compact GTA Online Convoy Roster (Top-Left) */}
       {currentRoom && activeConvoy && !hudCollapsed && (
-        <div className="pointer-events-auto absolute left-3 top-[226px] w-60 rounded-lg bg-zinc-950/85 border border-zinc-700/70 backdrop-blur-md shadow-xl overflow-hidden">
+        <div className="pointer-events-auto absolute left-4 top-4 w-60 bg-black/80 border border-white/12 border-t-2 border-t-[#f5c542] backdrop-blur-md shadow-xl overflow-hidden">
           <button
             type="button"
             onClick={() => setConvoyCollapsed((v) => !v)}
-            className="w-full px-3 py-2 bg-zinc-900/80 border-b border-zinc-800 flex items-center justify-between text-left"
+            className="w-full px-3 py-2 bg-white/[0.04] border-b border-white/10 flex items-center justify-between text-left cursor-pointer"
           >
             <div className="flex items-center gap-1.5 min-w-0">
-              <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              <span className="text-xs font-bold text-white truncate">{activeConvoy.name}</span>
+              <Crown className="w-3.5 h-3.5 text-[#f5c542] shrink-0" />
+              <span className="font-display text-sm font-medium tracking-wider uppercase text-white truncate">
+                {activeConvoy.name}
+              </span>
             </div>
             <div className="flex items-center gap-1.5 text-[10px] font-mono text-zinc-400">
               <span>{activeConvoy.members.length}</span>
@@ -175,12 +177,12 @@ export function MultiplayerOverlayHUD() {
           {!convoyCollapsed && (
             <div className="p-2.5 space-y-2 text-[11px]">
               {activeConvoy.sharedRoute && (
-                <div className="px-2 py-1.5 rounded bg-cyan-950/50 border border-cyan-500/35">
-                  <div className="text-[10px] font-mono text-cyan-300 uppercase">Shared Route</div>
-                  <div className="text-xs font-semibold text-white truncate">
+                <div className="px-2 py-1.5 bg-[#38bdf8]/10 border border-[#38bdf8]/35">
+                  <div className="text-[9.5px] font-mono text-[#38bdf8] uppercase tracking-wider">Shared GPS Route</div>
+                  <div className="text-xs text-white truncate">
                     {activeConvoy.sharedRoute.destLabel}
                   </div>
-                  <div className="text-[10px] font-mono text-cyan-200/80">
+                  <div className="text-[10px] font-mono text-zinc-300">
                     {activeConvoy.sharedRoute.totalDistanceKm} km · ~
                     {activeConvoy.sharedRoute.estimatedMinutes} min
                   </div>
@@ -188,9 +190,9 @@ export function MultiplayerOverlayHUD() {
               )}
 
               {activeConvoy.activeMission && activeConvoy.activeMission.status === 'active' && (
-                <div className="px-2 py-1.5 rounded bg-orange-950/50 border border-orange-500/40">
-                  <div className="text-[10px] font-mono text-orange-300 uppercase">Co-op Mission</div>
-                  <div className="text-xs font-semibold text-white truncate">
+                <div className="px-2 py-1.5 bg-[#f5c542]/10 border border-[#f5c542]/40">
+                  <div className="text-[9.5px] font-mono text-[#f5c542] uppercase tracking-wider">Co-op Job</div>
+                  <div className="text-xs text-white truncate">
                     {activeConvoy.activeMission.title}
                   </div>
                   {(() => {
@@ -199,7 +201,7 @@ export function MultiplayerOverlayHUD() {
                     );
                     if (!me) return null;
                     return (
-                      <div className="text-[10px] font-mono text-orange-200 mt-0.5">
+                      <div className="text-[10px] font-mono text-amber-200 mt-0.5">
                         {me.delivered
                           ? 'Delivered — Waiting for convoy'
                           : me.cargoLoaded
@@ -215,7 +217,7 @@ export function MultiplayerOverlayHUD() {
                 {activeConvoy.members.map((m) => (
                   <div
                     key={m.playerId}
-                    className="flex items-center justify-between gap-1.5 px-1.5 py-1 rounded bg-zinc-900/60"
+                    className="flex items-center justify-between gap-1.5 px-1.5 py-1 bg-white/[0.04]"
                   >
                     <div className="flex items-center gap-1.5 min-w-0">
                       <span
@@ -223,12 +225,12 @@ export function MultiplayerOverlayHUD() {
                           m.connected ? 'bg-emerald-400' : 'bg-zinc-600'
                         }`}
                       />
-                      {m.isLeader && <Crown className="w-3 h-3 text-amber-400 shrink-0" />}
+                      {m.isLeader && <Crown className="w-3 h-3 text-[#f5c542] shrink-0" />}
                       <div className="min-w-0">
-                        <div className="text-[11px] font-semibold text-zinc-100 truncate">
+                        <div className="text-[11px] text-zinc-100 truncate">
                           {m.displayName}
                         </div>
-                        <div className="text-[9px] text-zinc-500 truncate">
+                        <div className="text-[9px] text-zinc-400 truncate">
                           {getVehicleConfigById(m.vehicleId).name}
                         </div>
                       </div>
@@ -244,33 +246,33 @@ export function MultiplayerOverlayHUD() {
         </div>
       )}
 
-      {/* Bottom-Left Toggleable Multiplayer Chat */}
+      {/* GTA Online Feed Chat (Docked cleanly above Bottom-Left Radar) */}
       {currentRoom && !hudCollapsed && (
-        <div className="pointer-events-auto absolute left-3 bottom-3 w-72 sm:w-80">
+        <div className="pointer-events-auto absolute left-4 bottom-[184px] w-72 sm:w-80">
           {!chatOpen ? (
             <button
               type="button"
               onClick={() => setChatOpen(true)}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-zinc-950/85 hover:bg-zinc-900 border border-zinc-700/80 text-xs text-zinc-200 shadow-lg backdrop-blur-md"
+              className="flex items-center gap-2 px-3 py-1.5 bg-black/74 hover:bg-black/88 border border-white/12 text-xs text-zinc-200 shadow-lg backdrop-blur-md cursor-pointer"
             >
-              <MessageSquare className="w-3.5 h-3.5 text-orange-400" />
-              <span>Chat</span>
+              <MessageSquare className="w-3.5 h-3.5 text-[#38bdf8]" />
+              <span className="font-display tracking-wider uppercase">Chat</span>
               <span className="font-mono text-[10px] text-zinc-400">
                 {diagnostics.pingMs}ms · {currentRoom.playerCount} online
               </span>
             </button>
           ) : (
-            <div className="rounded-xl bg-zinc-950/92 border border-zinc-700/80 backdrop-blur-md shadow-2xl overflow-hidden flex flex-col">
-              <div className="flex items-center justify-between px-2.5 py-1.5 bg-zinc-900/90 border-b border-zinc-800">
+            <div className="bg-black/86 border border-white/14 border-t-2 border-t-[#38bdf8] backdrop-blur-md shadow-2xl overflow-hidden flex flex-col">
+              <div className="flex items-center justify-between px-2.5 py-1.5 bg-white/[0.04] border-b border-white/10">
                 <div className="flex items-center gap-1">
                   {(['room', 'convoy', 'direct'] as ChatChannel[]).map((ch) => (
                     <button
                       key={ch}
                       type="button"
                       onClick={() => setChannel(ch)}
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                      className={`px-2 py-0.5 text-[10px] font-display uppercase tracking-wider cursor-pointer ${
                         channel === ch
-                          ? 'bg-orange-500 text-zinc-950'
+                          ? 'bg-white text-zinc-950'
                           : 'text-zinc-400 hover:text-white'
                       }`}
                     >
@@ -281,7 +283,7 @@ export function MultiplayerOverlayHUD() {
                 <button
                   type="button"
                   onClick={() => setChatOpen(false)}
-                  className="p-1 text-zinc-400 hover:text-white"
+                  className="p-1 text-zinc-400 hover:text-white cursor-pointer"
                   aria-label="Minimize chat"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -289,11 +291,11 @@ export function MultiplayerOverlayHUD() {
               </div>
 
               {channel === 'direct' && (
-                <div className="px-2 py-1 bg-zinc-900/60 border-b border-zinc-800">
+                <div className="px-2 py-1 bg-white/[0.03] border-b border-white/10">
                   <select
                     value={dmTargetId}
                     onChange={(e) => setDmTargetId(e.target.value)}
-                    className="w-full bg-zinc-950 border border-zinc-700 rounded px-2 py-1 text-[11px] text-white"
+                    className="w-full bg-black border border-white/15 px-2 py-1 text-[11px] text-white"
                   >
                     <option value="">Select recipient...</option>
                     {Object.values(remotePlayerMetas).map((p) => (
@@ -307,7 +309,7 @@ export function MultiplayerOverlayHUD() {
 
               <div className="h-36 overflow-y-auto p-2.5 space-y-1.5 text-xs">
                 {filteredMessages.length === 0 ? (
-                  <div className="text-[11px] text-zinc-500 italic">
+                  <div className="text-[11px] text-zinc-500">
                     No messages yet in {channel} chat.
                   </div>
                 ) : (
@@ -321,14 +323,14 @@ export function MultiplayerOverlayHUD() {
                             {formatClock(m.ts)}
                           </span>
                           <span
-                            className={`font-semibold mr-1 ${
+                            className={`mr-1 ${
                               m.channel === 'convoy'
-                                ? 'text-cyan-300'
+                                ? 'text-[#38bdf8]'
                                 : m.channel === 'direct'
-                                  ? 'text-amber-300'
+                                  ? 'text-[#f5c542]'
                                   : isMine
-                                    ? 'text-orange-300'
-                                    : 'text-zinc-200'
+                                    ? 'text-emerald-400'
+                                    : 'text-white'
                             }`}
                           >
                             {m.fromDisplayName}
@@ -342,7 +344,7 @@ export function MultiplayerOverlayHUD() {
                               type="button"
                               onClick={() => toggleMutePlayer(m.fromPlayerId)}
                               title={isMuted ? 'Unmute' : 'Mute'}
-                              className="p-0.5 text-zinc-500 hover:text-amber-400"
+                              className="p-0.5 text-zinc-500 hover:text-amber-400 cursor-pointer"
                             >
                               <VolumeX className="w-3 h-3" />
                             </button>
@@ -350,7 +352,7 @@ export function MultiplayerOverlayHUD() {
                               type="button"
                               onClick={() => void multiplayerClient.blockPlayer(m.fromPlayerId)}
                               title="Block player"
-                              className="p-0.5 text-zinc-500 hover:text-red-400"
+                              className="p-0.5 text-zinc-500 hover:text-red-400 cursor-pointer"
                             >
                               <Ban className="w-3 h-3" />
                             </button>
@@ -362,18 +364,18 @@ export function MultiplayerOverlayHUD() {
                 )}
               </div>
 
-              <form onSubmit={handleSendChat} className="flex items-center gap-1 p-1.5 border-t border-zinc-800 bg-zinc-900/70">
+              <form onSubmit={handleSendChat} className="flex items-center gap-1 p-1.5 border-t border-white/10 bg-white/[0.04]">
                 <input
                   type="text"
                   maxLength={220}
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                   placeholder={`Message ${channel}...`}
-                  className="flex-1 bg-zinc-950 border border-zinc-700 rounded px-2.5 py-1 text-xs text-white focus:border-orange-500 focus:outline-none"
+                  className="flex-1 bg-black border border-white/15 px-2.5 py-1 text-xs text-white focus:border-[#38bdf8] focus:outline-none"
                 />
                 <button
                   type="submit"
-                  className="p-1.5 rounded bg-orange-500 hover:bg-orange-400 text-zinc-950"
+                  className="p-1.5 bg-white hover:bg-[#38bdf8] text-zinc-950 transition-colors cursor-pointer"
                   aria-label="Send chat message"
                 >
                   <Send className="w-3.5 h-3.5" />

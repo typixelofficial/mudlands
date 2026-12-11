@@ -1,9 +1,14 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Chakra Petch", system-ui, sans-serif;
-  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-display: "Barlow Condensed", system-ui, sans-serif;
+  --font-sans: "DM Sans", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  /* Cap maximum UI font weight globally to eliminate over-thick blocky letters */
+  --font-weight-semibold: 500;
+  --font-weight-bold: 500;
+  --font-weight-extrabold: 600;
+  --font-weight-black: 600;
 }
 
 @layer base {
@@ -15,9 +20,12 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
-    background-color: #0e1013;
-    color: #f4f6f8;
+    background-color: #07090d;
+    color: #f3f5f8;
     font-family: var(--font-sans);
+    font-weight: 400;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     touch-action: none;
     -webkit-user-select: none;
     user-select: none;
@@ -28,32 +36,37 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Custom sleek range slider for automotive controls */
+/* Crisp GTA-style HUD text readability without heavy blocks */
+.gta-hud-shadow {
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9), 0 0 12px rgba(0, 0, 0, 0.55);
+}
+
+/* Sleek GTA Online range slider */
 input[type="range"].mud-slider {
   -webkit-appearance: none;
   appearance: none;
-  height: 4px;
-  border-radius: 2px;
-  background: #2c313a;
+  height: 3px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.16);
   outline: none;
 }
 
 input[type="range"].mud-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
-  border-radius: 2px;
-  background: #f97316;
+  width: 12px;
+  height: 12px;
+  border-radius: 1px;
+  background: #38bdf8;
   cursor: pointer;
-  border: 1px solid #fff7ed;
+  border: 1px solid #e0f2fe;
 }
 
 input[type="range"].mud-slider::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
-  border-radius: 2px;
-  background: #f97316;
+  width: 12px;
+  height: 12px;
+  border-radius: 1px;
+  background: #38bdf8;
   cursor: pointer;
-  border: 1px solid #fff7ed;
+  border: 1px solid #e0f2fe;
 }

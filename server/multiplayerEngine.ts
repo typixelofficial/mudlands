@@ -185,6 +185,16 @@ function sanitizeCleanText(raw: unknown, maxLen: number): string {
     .slice(0, maxLen);
 }
 
+function normalizeUsername(raw: unknown): string {
+  const clean = sanitizeCleanText(raw, 40)
+    .toLowerCase()
+    .replace(/[\s.-]+/g, '_')
+    .replace(/[^a-z0-9_]/g, '')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return clean.slice(0, 24);
+}
+
 function hashSecret(secret: string, saltHex?: string): { saltHex: string; hashHex: string } {
   const salt = saltHex ? Buffer.from(saltHex, 'hex') : crypto.randomBytes(16);
   const derived = crypto.scryptSync(secret, salt, 64);
@@ -299,12 +309,27 @@ export class MudlandsMultiplayerEngine {
         const parsed = JSON.parse(
           fs.readFileSync(this.storePath, 'utf8')
         ) as Partial<PersistedMultiplayerStore>;
+        const accounts =
+          parsed.accounts && typeof parsed.accounts === 'object' ? parsed.accounts : {};
+        const rawMap =
+          parsed.usernameToId && typeof parsed.usernameToId === 'object'
+            ? parsed.usernameToId
+            : {};
+        // Prune orphaned usernameToId entries and ensure every stored account is indexed
+        const usernameToId: Record<string, string> = {};
+        for (const [uname, pid] of Object.entries(rawMap)) {
+          if (typeof pid === 'string' && accounts[pid]) {
+            usernameToId[uname] = pid;
+          }
+        }
+        for (const acc of Object.values(accounts)) {
+          if (acc && typeof acc.username === 'string' && typeof acc.playerId === 'string') {
+            usernameToId[acc.username.toLowerCase()] = acc.playerId;
+          }
+        }
         return {
-          accounts: parsed.accounts && typeof parsed.accounts === 'object' ? parsed.accounts : {},
-          usernameToId:
-            parsed.usernameToId && typeof parsed.usernameToId === 'object'
-              ? parsed.usernameToId
-              : {},
+          accounts,
+          usernameToId,
           friendRequests: Array.isArray(parsed.friendRequests) ? parsed.friendRequests : [],
           completedCoopRunIds: Array.isArray(parsed.completedCoopRunIds)
             ? parsed.completedCoopRunIds
@@ -762,147 +787,158 @@ export class MudlandsMultiplayerEngine {
 
     // Register a new online MUDLANDS driver account (links existing local unlocked vehicles cleanly)
     app.post('/api/mp/auth/register', (req, res) => {
-      const ip = req.ip || 'unknown';
-      if (!this.checkAuthRate(ip)) {
-        res.status(429).json({ error: 'Too many authentication attempts. Try again in 1 minute.' });
-        return;
-      }
-      const body = req.body as {
-        username?: string;
-        displayName?: string;
-        password?: string;
-        avatarBadge?: AvatarBadgeId;
-        vehicleId?: string;
-        ownedVehicles?: string[];
-        customization?: CompactVehicleCustomization;
-      };
-      const username = sanitizeCleanText(body.username, 24).toLowerCase();
-      const displayName = sanitizeCleanText(body.displayName, 28) || username;
-      const password = typeof body.password === 'string' ? body.password : '';
+      try {
+        const ip = req.ip || 'unknown';
+        if (!this.checkAuthRate(ip)) {
+          res.status(429).json({ error: 'Too many authentication attempts. Try again in 1 minute.' });
+          return;
+        }
+        const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+          username?: string;
+          displayName?: string;
+          password?: string;
+          avatarBadge?: AvatarBadgeId;
+          vehicleId?: string;
+          ownedVehicles?: string[];
+          customization?: CompactVehicleCustomization;
+        };
+        const username = normalizeUsername(body.username);
+        const displayName = sanitizeCleanText(body.displayName, 28) || username;
+        const password = typeof body.password === 'string' ? body.password : '';
 
-      if (!USERNAME_RE.test(username)) {
-        res.status(400).json({
-          error: 'Username must be 3–24 characters using lowercase letters, numbers, or underscores.',
+        if (!USERNAME_RE.test(username)) {
+          res.status(400).json({
+            error: 'Username must be 3–24 characters using letters, numbers, or underscores.',
+          });
+          return;
+        }
+        if (displayName.length < 2 || displayName.length > 28) {
+          res.status(400).json({ error: 'Display name must be between 2 and 28 characters.' });
+          return;
+        }
+        if (password.length < 6 || password.length > 128) {
+          res.status(400).json({ error: 'Password must be between 6 and 128 characters.' });
+          return;
+        }
+        const existingPid = this.store.usernameToId[username];
+        if (existingPid && this.store.accounts[existingPid]) {
+          res.status(409).json({ error: 'This username is already registered. Please sign in instead.' });
+          return;
+        }
+
+        const ownedVehicles = sanitizeOwnedVehicles(body.ownedVehicles);
+        const selectedVehicleId =
+          typeof body.vehicleId === 'string' && ownedVehicles.includes(body.vehicleId)
+            ? body.vehicleId
+            : 'malabar-4x4-mk1';
+        const avatarBadge: AvatarBadgeId =
+          body.avatarBadge && VALID_AVATARS.has(body.avatarBadge)
+            ? body.avatarBadge
+            : 'malabar_jeep';
+
+        const playerId = `MP-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+        const { saltHex, hashHex } = hashSecret(password);
+        const now = Date.now();
+
+        const account: StoredPlayerAccount = {
+          playerId,
+          username,
+          displayName,
+          avatarBadge,
+          saltHex,
+          hashHex,
+          selectedVehicleId,
+          customization: sanitizeCustomization(body.customization),
+          ownedVehicles,
+          serverWalletInr: 15000, // Authoritative server starting balance (never client-supplied)
+          currentDistrict: 'kozhikode',
+          friends: [],
+          blockedIds: [],
+          stats: {
+            sessionsJoined: 0,
+            coopMissionsCompleted: 0,
+            convoysLed: 0,
+            recoveriesAssisted: 0,
+            totalOnlineKm: 0,
+            totalEarnedInr: 0,
+          },
+          bannedUntil: null,
+          banReason: null,
+          banIssuedAt: null,
+          createdAt: now,
+          lastSeenAt: now,
+        };
+
+        this.store.accounts[playerId] = account;
+        this.store.usernameToId[username] = playerId;
+        this.persistStore();
+
+        const session = this.createPlayerToken(playerId);
+        this.logEvent('info', 'auth', `New driver account registered: ${displayName} (${playerId})`, playerId);
+        res.status(201).json({
+          token: session.token,
+          expiresAt: session.expiresAt,
+          account: this.toPublicAccount(account),
         });
-        return;
+      } catch (err) {
+        this.logEvent('error', 'auth', `Registration error: ${err instanceof Error ? err.message : 'unknown'}`);
+        res.status(500).json({ error: 'Unable to create driver account right now. Please try again.' });
       }
-      if (displayName.length < 2 || displayName.length > 28) {
-        res.status(400).json({ error: 'Display name must be between 2 and 28 characters.' });
-        return;
-      }
-      if (password.length < 6 || password.length > 128) {
-        res.status(400).json({ error: 'Password must be between 6 and 128 characters.' });
-        return;
-      }
-      if (this.store.usernameToId[username]) {
-        res.status(409).json({ error: 'This username is already registered. Please sign in instead.' });
-        return;
-      }
-
-      const ownedVehicles = sanitizeOwnedVehicles(body.ownedVehicles);
-      const selectedVehicleId =
-        typeof body.vehicleId === 'string' && ownedVehicles.includes(body.vehicleId)
-          ? body.vehicleId
-          : 'malabar-4x4-mk1';
-      const avatarBadge: AvatarBadgeId =
-        body.avatarBadge && VALID_AVATARS.has(body.avatarBadge)
-          ? body.avatarBadge
-          : 'malabar_jeep';
-
-      const playerId = `MP-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-      const { saltHex, hashHex } = hashSecret(password);
-      const now = Date.now();
-
-      const account: StoredPlayerAccount = {
-        playerId,
-        username,
-        displayName,
-        avatarBadge,
-        saltHex,
-        hashHex,
-        selectedVehicleId,
-        customization: sanitizeCustomization(body.customization),
-        ownedVehicles,
-        serverWalletInr: 15000, // Authoritative server starting balance (never client-supplied)
-        currentDistrict: 'kozhikode',
-        friends: [],
-        blockedIds: [],
-        stats: {
-          sessionsJoined: 0,
-          coopMissionsCompleted: 0,
-          convoysLed: 0,
-          recoveriesAssisted: 0,
-          totalOnlineKm: 0,
-          totalEarnedInr: 0,
-        },
-        bannedUntil: null,
-        banReason: null,
-        banIssuedAt: null,
-        createdAt: now,
-        lastSeenAt: now,
-      };
-
-      this.store.accounts[playerId] = account;
-      this.store.usernameToId[username] = playerId;
-      this.persistStore();
-
-      const session = this.createPlayerToken(playerId);
-      this.logEvent('info', 'auth', `New driver account registered: ${displayName} (${playerId})`, playerId);
-      res.status(201).json({
-        token: session.token,
-        expiresAt: session.expiresAt,
-        account: this.toPublicAccount(account),
-      });
     });
 
     // Sign in to an existing online driver account
     app.post('/api/mp/auth/login', (req, res) => {
-      const ip = req.ip || 'unknown';
-      if (!this.checkAuthRate(ip)) {
-        res.status(429).json({ error: 'Too many sign-in attempts. Try again in 1 minute.' });
-        return;
-      }
-      const body = req.body as {
-        username?: string;
-        password?: string;
-        ownedVehicles?: string[];
-      };
-      const username = sanitizeCleanText(body.username, 24).toLowerCase();
-      const password = typeof body.password === 'string' ? body.password : '';
+      try {
+        const ip = req.ip || 'unknown';
+        if (!this.checkAuthRate(ip)) {
+          res.status(429).json({ error: 'Too many sign-in attempts. Try again in 1 minute.' });
+          return;
+        }
+        const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+          username?: string;
+          password?: string;
+          ownedVehicles?: string[];
+        };
+        const username = normalizeUsername(body.username);
+        const password = typeof body.password === 'string' ? body.password : '';
 
-      const playerId = this.store.usernameToId[username];
-      const account = playerId ? this.store.accounts[playerId] : null;
-      if (!account) {
-        res.status(401).json({ error: 'Invalid username or password.' });
-        return;
-      }
-      const { hashHex } = hashSecret(password, account.saltHex);
-      if (!timingSafeEquals(hashHex, account.hashHex)) {
-        res.status(401).json({ error: 'Invalid username or password.' });
-        return;
-      }
-      if (this.isAccountBanned(account)) {
-        res.status(403).json({
-          error: `Account temporarily suspended until ${new Date(account.bannedUntil!).toLocaleString()}. Reason: ${account.banReason || 'Moderation action'}`,
+        const playerId = this.store.usernameToId[username];
+        const account = playerId ? this.store.accounts[playerId] : null;
+        if (!account) {
+          res.status(401).json({ error: 'Invalid username or password.' });
+          return;
+        }
+        const { hashHex } = hashSecret(password, account.saltHex);
+        if (!timingSafeEquals(hashHex, account.hashHex)) {
+          res.status(401).json({ error: 'Invalid username or password.' });
+          return;
+        }
+        if (this.isAccountBanned(account)) {
+          res.status(403).json({
+            error: `Account temporarily suspended until ${new Date(account.bannedUntil!).toLocaleString()}. Reason: ${account.banReason || 'Moderation action'}`,
+          });
+          return;
+        }
+
+        // Sync any newly unlocked local career vehicles (validated strictly against real 25 catalog)
+        if (Array.isArray(body.ownedVehicles)) {
+          const merged = new Set([...account.ownedVehicles, ...sanitizeOwnedVehicles(body.ownedVehicles)]);
+          account.ownedVehicles = Array.from(merged);
+        }
+        account.lastSeenAt = Date.now();
+        this.persistStore();
+
+        const session = this.createPlayerToken(account.playerId);
+        this.logEvent('info', 'auth', `Driver signed in: ${account.displayName} (${account.playerId})`, account.playerId);
+        res.json({
+          token: session.token,
+          expiresAt: session.expiresAt,
+          account: this.toPublicAccount(account),
         });
-        return;
+      } catch (err) {
+        this.logEvent('error', 'auth', `Login error: ${err instanceof Error ? err.message : 'unknown'}`);
+        res.status(500).json({ error: 'Unable to sign in right now. Please try again.' });
       }
-
-      // Sync any newly unlocked local career vehicles (validated strictly against real 25 catalog)
-      if (Array.isArray(body.ownedVehicles)) {
-        const merged = new Set([...account.ownedVehicles, ...sanitizeOwnedVehicles(body.ownedVehicles)]);
-        account.ownedVehicles = Array.from(merged);
-      }
-      account.lastSeenAt = Date.now();
-      this.persistStore();
-
-      const session = this.createPlayerToken(account.playerId);
-      this.logEvent('info', 'auth', `Driver signed in: ${account.displayName} (${account.playerId})`, account.playerId);
-      res.json({
-        token: session.token,
-        expiresAt: session.expiresAt,
-        account: this.toPublicAccount(account),
-      });
     });
 
     // Current player profile, friends, requests & invites
@@ -1154,65 +1190,74 @@ export class MudlandsMultiplayerEngine {
 
     // Rooms: Create new room
     app.post('/api/mp/rooms', requirePlayer, (req, res) => {
-      const playerId = (req as express.Request & { playerId: string }).playerId;
-      const acc = this.store.accounts[playerId];
-      const body = req.body as {
-        name?: string;
-        visibility?: RoomVisibility;
-        password?: string;
-        regionKey?: MultiplayerRegionKey;
-        maxPlayers?: number;
-        weather?: WeatherType;
-        timeOfDay?: number;
-      };
-      const name = sanitizeCleanText(body.name, 48) || `${acc.displayName}'s Convoy Room`;
-      const visibility: RoomVisibility =
-        body.visibility === 'private' || body.visibility === 'friends' ? body.visibility : 'public';
-      const maxPlayers = Math.max(2, Math.min(16, Math.round(Number(body.maxPlayers) || 8)));
-      const regionValid = MULTIPLAYER_REGIONS.some((r) => r.id === body.regionKey);
-      const regionKey: MultiplayerRegionKey = regionValid
-        ? (body.regionKey as MultiplayerRegionKey)
-        : 'mud01_valley';
-      const weather: WeatherType =
-        body.weather === 'rain' || body.weather === 'mist' ? body.weather : 'clear';
-      const timeOfDay = isFiniteNum(body.timeOfDay)
-        ? Math.max(0, Math.min(23.9, body.timeOfDay))
-        : 10.5;
+      try {
+        const playerId = (req as express.Request & { playerId: string }).playerId;
+        const acc = this.store.accounts[playerId];
+        if (!acc) {
+          res.status(401).json({ error: 'Driver session expired. Please sign in again.' });
+          return;
+        }
+        const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+          name?: string;
+          visibility?: RoomVisibility;
+          password?: string;
+          regionKey?: MultiplayerRegionKey;
+          maxPlayers?: number;
+          weather?: WeatherType;
+          timeOfDay?: number;
+        };
+        const name = sanitizeCleanText(body.name, 48) || `${acc.displayName}'s Convoy Room`;
+        const visibility: RoomVisibility =
+          body.visibility === 'private' || body.visibility === 'friends' ? body.visibility : 'public';
+        const maxPlayers = Math.max(2, Math.min(16, Math.round(Number(body.maxPlayers) || 8)));
+        const regionValid = MULTIPLAYER_REGIONS.some((r) => r.id === body.regionKey);
+        const regionKey: MultiplayerRegionKey = regionValid
+          ? (body.regionKey as MultiplayerRegionKey)
+          : 'mud01_valley';
+        const weather: WeatherType =
+          body.weather === 'rain' || body.weather === 'mist' ? body.weather : 'clear';
+        const timeOfDay = isFiniteNum(body.timeOfDay)
+          ? Math.max(0, Math.min(23.9, body.timeOfDay))
+          : 10.5;
 
-      let passwordSaltHex: string | null = null;
-      let passwordHashHex: string | null = null;
-      if (visibility === 'private' && typeof body.password === 'string' && body.password.trim().length > 0) {
-        const hashed = hashSecret(body.password.trim());
-        passwordSaltHex = hashed.saltHex;
-        passwordHashHex = hashed.hashHex;
+        let passwordSaltHex: string | null = null;
+        let passwordHashHex: string | null = null;
+        if (visibility === 'private' && typeof body.password === 'string' && body.password.trim().length > 0) {
+          const hashed = hashSecret(body.password.trim());
+          passwordSaltHex = hashed.saltHex;
+          passwordHashHex = hashed.hashHex;
+        }
+
+        const id = `room-${crypto.randomBytes(5).toString('hex')}`;
+        const code = this.generateRoomCode();
+        const now = Date.now();
+
+        const room: LiveRoom = {
+          id,
+          code,
+          name,
+          visibility,
+          passwordSaltHex,
+          passwordHashHex,
+          ownerId: playerId,
+          ownerName: acc.displayName,
+          regionKey,
+          maxPlayers,
+          weather,
+          timeOfDay,
+          isSystemRoom: false,
+          playerIds: new Set(),
+          convoyIds: new Set(),
+          createdAt: now,
+          lastActiveAt: now,
+        };
+        this.rooms.set(id, room);
+        this.logEvent('info', 'room', `Room created: "${name}" [${code}] (${visibility})`, playerId, id);
+        res.status(201).json({ room: this.buildRoomSummary(room) });
+      } catch (err) {
+        this.logEvent('error', 'room', `Room creation error: ${err instanceof Error ? err.message : 'unknown'}`);
+        res.status(500).json({ error: 'Unable to create session room right now. Please try again.' });
       }
-
-      const id = `room-${crypto.randomBytes(5).toString('hex')}`;
-      const code = this.generateRoomCode();
-      const now = Date.now();
-
-      const room: LiveRoom = {
-        id,
-        code,
-        name,
-        visibility,
-        passwordSaltHex,
-        passwordHashHex,
-        ownerId: playerId,
-        ownerName: acc.displayName,
-        regionKey,
-        maxPlayers,
-        weather,
-        timeOfDay,
-        isSystemRoom: false,
-        playerIds: new Set(),
-        convoyIds: new Set(),
-        createdAt: now,
-        lastActiveAt: now,
-      };
-      this.rooms.set(id, room);
-      this.logEvent('info', 'room', `Room created: "${name}" [${code}] (${visibility})`, playerId, id);
-      res.status(201).json({ room: this.buildRoomSummary(room) });
     });
 
     // Server-validated toll payment with anti-replay idempotency key

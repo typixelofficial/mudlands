@@ -82,6 +82,8 @@ class MudlandsMultiplayerClient {
   private recoverySeq = 1;
   private hornSeq = 1;
   private lastStateSentAt = 0;
+  private wsAuthenticated = false;
+  private pendingJoinRoom: { roomId?: string; roomCode?: string; password?: string } | null = null;
 
   constructor() {
     if (typeof document !== 'undefined') {
@@ -108,21 +110,69 @@ class MudlandsMultiplayerClient {
   ): Promise<T> {
     const token = useMultiplayerStore.getState().authToken;
     const headers: Record<string, string> = {
+      Accept: 'application/json',
       'Content-Type': 'application/json',
       ...((options.headers as Record<string, string>) || {}),
     };
     if (authenticated && token) {
       headers.Authorization = `Bearer ${token}`;
     }
-    const res = await fetch(`${resolveApiBase()}${path}`, {
-      ...options,
-      headers,
-    });
-    const data = (await res.json().catch(() => ({}))) as T & { error?: string };
-    if (!res.ok) {
-      throw new Error(data.error || `Request failed (${res.status})`);
+
+    const url = `${resolveApiBase()}${path}`;
+    let lastErr: Error | null = null;
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch(url, {
+          credentials: 'same-origin',
+          ...options,
+          headers,
+        });
+
+        // Retry once on transient proxy/gateway errors
+        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt === 0) {
+          await new Promise((r) => window.setTimeout(r, 500));
+          continue;
+        }
+
+        const rawText = await res.text();
+        let data: (T & { error?: string }) | null = null;
+        if (rawText) {
+          try {
+            data = JSON.parse(rawText) as T & { error?: string };
+          } catch {
+            data = null;
+          }
+        }
+
+        if (!res.ok) {
+          if (res.status === 401 && authenticated) {
+            throw new Error(data?.error || 'Your online session expired. Please sign in again.');
+          }
+          if (res.status === 429) {
+            throw new Error(data?.error || 'Too many requests. Please wait a moment and try again.');
+          }
+          if (res.status >= 500) {
+            throw new Error(
+              data?.error || 'Online server is restarting or temporarily busy. Please try again.'
+            );
+          }
+          throw new Error(data?.error || `Could not complete action (HTTP ${res.status}).`);
+        }
+
+        return (data ?? ({} as T)) as T;
+      } catch (err) {
+        lastErr = err instanceof Error ? err : new Error('Network error communicating with online server.');
+        const isNetworkFail = err instanceof TypeError;
+        if (isNetworkFail && attempt === 0) {
+          await new Promise((r) => window.setTimeout(r, 500));
+          continue;
+        }
+        throw lastErr;
+      }
     }
-    return data;
+
+    throw lastErr ?? new Error('Unable to reach online server. Please try again.');
   }
 
   // -------- AUTHENTICATION & PROFILE --------
@@ -134,6 +184,14 @@ class MudlandsMultiplayerClient {
     avatarBadge: AvatarBadgeId;
   }): Promise<MultiplayerAccountPublic> {
     const gs = useGameStore.getState();
+    const normalizedUsername = params.username
+      .trim()
+      .toLowerCase()
+      .replace(/[\s.-]+/g, '_')
+      .replace(/[^a-z0-9_]/g, '')
+      .replace(/_+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 24);
     const res = await this.apiFetch<{
       token: string;
       account: MultiplayerAccountPublic;
@@ -143,6 +201,8 @@ class MudlandsMultiplayerClient {
         method: 'POST',
         body: JSON.stringify({
           ...params,
+          username: normalizedUsername,
+          displayName: params.displayName.trim() || normalizedUsername,
           vehicleId: gs.activeVehicleId,
           ownedVehicles: gs.career.unlockedVehicles,
           customization: buildLocalCompactCustomization(),
@@ -162,6 +222,14 @@ class MudlandsMultiplayerClient {
     password: string;
   }): Promise<MultiplayerAccountPublic> {
     const gs = useGameStore.getState();
+    const normalizedUsername = params.username
+      .trim()
+      .toLowerCase()
+      .replace(/[\s.-]+/g, '_')
+      .replace(/[^a-z0-9_]/g, '')
+      .replace(/_+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 24);
     const res = await this.apiFetch<{
       token: string;
       account: MultiplayerAccountPublic;
@@ -171,6 +239,7 @@ class MudlandsMultiplayerClient {
         method: 'POST',
         body: JSON.stringify({
           ...params,
+          username: normalizedUsername,
           ownedVehicles: gs.career.unlockedVehicles,
         }),
       },
@@ -282,14 +351,32 @@ class MudlandsMultiplayerClient {
   }
 
   public joinRoom(roomId: string, password?: string): void {
-    this.sendWs({ type: 'join_room', roomId, password });
+    if (this.ws && this.ws.readyState === WebSocket.OPEN && this.wsAuthenticated) {
+      this.pendingJoinRoom = null;
+      this.sendWs({ type: 'join_room', roomId, password });
+    } else {
+      this.pendingJoinRoom = { roomId, password };
+      if (!this.ws || this.ws.readyState === WebSocket.CLOSED) {
+        this.connectSocket();
+      }
+    }
   }
 
   public joinRoomByCode(roomCode: string, password?: string): void {
-    this.sendWs({ type: 'join_room', roomCode: roomCode.trim().toUpperCase(), password });
+    const cleanCode = roomCode.trim().toUpperCase();
+    if (this.ws && this.ws.readyState === WebSocket.OPEN && this.wsAuthenticated) {
+      this.pendingJoinRoom = null;
+      this.sendWs({ type: 'join_room', roomCode: cleanCode, password });
+    } else {
+      this.pendingJoinRoom = { roomCode: cleanCode, password };
+      if (!this.ws || this.ws.readyState === WebSocket.CLOSED) {
+        this.connectSocket();
+      }
+    }
   }
 
   public leaveRoom(): void {
+    this.pendingJoinRoom = null;
     this.sendWs({ type: 'leave_room' });
     remoteVehicleInterpolator.clearAll();
     const mp = useMultiplayerStore.getState();
@@ -518,6 +605,7 @@ class MudlandsMultiplayerClient {
 
       ws.onclose = (ev) => {
         if (this.ws === ws) this.ws = null;
+        this.wsAuthenticated = false;
         this.clearTimers();
 
         // Permanent rejection codes (banned, invalid token, session replaced)
@@ -614,6 +702,7 @@ class MudlandsMultiplayerClient {
     switch (type) {
       case 'auth_ok': {
         this.reconnectAttempts = 0;
+        this.wsAuthenticated = true;
         this.startHealthTimers();
         const account = msg.account as MultiplayerAccountPublic;
         mp.setAccount(account);
@@ -629,6 +718,11 @@ class MudlandsMultiplayerClient {
           lastError: null,
         });
         void this.syncProfileWithLocalVehicle();
+        if (this.pendingJoinRoom) {
+          const queued = this.pendingJoinRoom;
+          this.pendingJoinRoom = null;
+          this.sendWs({ type: 'join_room', ...queued });
+        }
         return;
       }
 
